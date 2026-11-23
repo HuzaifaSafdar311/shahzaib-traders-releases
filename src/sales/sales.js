@@ -581,35 +581,35 @@
       tr.className = `f1-m-row ${isSelected ? 'selected-row' : ''}`;
       tr.dataset.index = idx;
       tr.innerHTML = `
-        <td class="font-num font-bold" style="text-align: center;">
+        <td class="col-f1-code font-num font-bold" style="text-align: center;">
           <span class="f1-code-badge">${window.escapeHtml(p.code || '')}</span>
         </td>
-        <td style="text-align: left; padding-left: 14px;">
-          <div class="f1-prod-title">${window.escapeHtml(p.titleEng || 'Untitled')}</div>
+        <td class="col-f1-title" style="text-align: left; padding-left: 14px;">
+          <div class="f1-prod-title" title="${window.escapeHtml(p.titleEng || 'Untitled')}">${window.escapeHtml(p.titleEng || 'Untitled')}</div>
           <div class="f1-prod-sub">
             ${p.packSize > 1 ? `<span class="pack-sub">Pack of ${p.packSize}</span>` : ''}
             ${inBillQty > 0 ? `<span class="in-bill-tag">${isReturnMode ? '✓ In Return' : '✓ In Bill'} (${inBillQty})</span>` : ''}
           </div>
         </td>
-        <td style="text-align: left; padding-left: 10px;">
-          <span class="f1-cat-tag">${window.escapeHtml(p.categoryName || 'General')}</span>
+        <td class="col-f1-category" style="text-align: left; padding-left: 10px;">
+          <span class="f1-cat-tag" title="${window.escapeHtml(p.categoryName || 'General')}">${window.escapeHtml(p.categoryName || 'General')}</span>
         </td>
-        <td style="text-align: center;">
+        <td class="col-f1-stock" style="text-align: center;">
           ${stockBadge}
         </td>
-        <td class="font-num" style="text-align: center;">
+        <td class="col-f1-retail font-num" style="text-align: center;">
           <div class="f1-price-cell f1-price-retail">
             <span class="price-val">Rs ${rp.toLocaleString()}</span>
             <span class="price-lbl">Retail</span>
           </div>
         </td>
-        <td class="font-num" style="text-align: center;">
+        <td class="col-f1-wholesale font-num" style="text-align: center;">
           <div class="f1-price-cell f1-price-wholesale">
             <span class="price-val">Rs ${wp.toLocaleString()}</span>
             <span class="price-lbl">Wholesale</span>
           </div>
         </td>
-        <td style="text-align: center;">
+        <td class="col-f1-actions" style="text-align: center;">
           <button type="button" class="btn-f1-add"
             onclick="event.stopPropagation(); window.SalesModule.selectF1Product(${idx})"
             title="${isReturnMode ? 'Add to Return Voucher' : 'Add to Bill'}">

@@ -195,7 +195,7 @@ html, body.find-product-window {
 
 .fp-filter-select {
   height: 38px;
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 13px;
   font-weight: 500;
   color: #1e293b;
@@ -204,7 +204,8 @@ html, body.find-product-window {
   border-radius: 8px;
   outline: none;
   cursor: pointer;
-  min-width: 160px;
+  min-width: 125px;
+  max-width: 155px;
   transition: border-color 0.15s ease;
 }
 
@@ -224,6 +225,7 @@ html, body.find-product-window {
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.15s ease;
+  flex-shrink: 0;
 }
 
 .fp-btn-reset:hover {
@@ -236,13 +238,14 @@ html, body.find-product-window {
 .fp-table-wrapper {
   flex: 1;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: auto;
   background: #ffffff;
   position: relative;
 }
 
 .fp-data-table {
   width: 100%;
+  min-width: 780px !important;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -264,6 +267,58 @@ html, body.find-product-window {
   color: #475569;
   background: #f8fafc;
   white-space: nowrap;
+}
+
+/* Proportional, Balanced Column Widths for F1 Lookup */
+.col-f1-code {
+  width: 70px;
+  min-width: 70px;
+  max-width: 70px;
+  text-align: center !important;
+}
+
+.col-f1-title {
+  min-width: 180px;
+  text-align: left !important;
+  word-break: break-word;
+}
+
+.col-f1-category {
+  width: 130px;
+  min-width: 120px;
+  max-width: 135px;
+  text-align: left !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-f1-stock {
+  width: 75px;
+  min-width: 70px;
+  max-width: 80px;
+  text-align: center !important;
+}
+
+.col-f1-retail {
+  width: 115px;
+  min-width: 105px;
+  max-width: 125px;
+  text-align: center !important;
+}
+
+.col-f1-wholesale {
+  width: 115px;
+  min-width: 105px;
+  max-width: 125px;
+  text-align: center !important;
+}
+
+.col-f1-actions {
+  width: 95px;
+  min-width: 90px;
+  max-width: 100px;
+  text-align: center !important;
 }
 
 .fp-table-row {
@@ -427,12 +482,15 @@ html, body.find-product-window {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 16px;
+  padding: 5px 12px;
+  min-width: 65px;
+  height: 28px;
+  box-sizing: border-box;
   background: #0284c7;
   color: #ffffff;
   border: 1px solid #0284c7;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s ease;

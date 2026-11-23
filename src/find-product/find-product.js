@@ -155,14 +155,14 @@ function renderTable() {
         <span class="f1-code-badge">${escapeHtml(p.code || '')}</span>
       </td>
       <td class="col-f1-title" style="text-align: left; padding-left: 14px;">
-        <div class="f1-prod-title">${escapeHtml(p.titleEng || 'Untitled')}</div>
+        <div class="f1-prod-title" title="${escapeHtml(p.titleEng || 'Untitled')}">${escapeHtml(p.titleEng || 'Untitled')}</div>
         <div class="f1-prod-sub">
           ${p.packSize > 1 ? `<span class="pack-sub">Pack of ${p.packSize}</span>` : ''}
           ${billCount > 0 ? `<span class="in-bill-tag">✓ In Bill (${billCount})</span>` : ''}
         </div>
       </td>
       <td class="col-f1-category" style="text-align: left; padding-left: 10px;">
-        <span class="f1-cat-tag">
+        <span class="f1-cat-tag" title="${escapeHtml(p.categoryName || 'General')}">
           ${escapeHtml(p.categoryName || 'General')}
         </span>
       </td>

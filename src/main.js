@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -64,11 +64,24 @@ function openFindProductWindow(context) {
     ? path.join(__dirname, 'assets', 'circle-logo.png')
     : path.join(__dirname, 'circle-logo.png');
 
+  let winWidth = 1240;
+  let winHeight = 740;
+  try {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    if (primaryDisplay && primaryDisplay.workAreaSize) {
+      const { width: workW, height: workH } = primaryDisplay.workAreaSize;
+      winWidth = Math.min(1240, Math.max(860, Math.floor(workW * 0.94)));
+      winHeight = Math.min(750, Math.max(520, Math.floor(workH * 0.90)));
+    }
+  } catch (_dispErr) {
+    // Fallback to safe defaults if screen metrics cannot be fetched
+  }
+
   findProductWindow = new BrowserWindow({
-    width: 1260,
-    height: 780,
-    minWidth: 920,
-    minHeight: 560,
+    width: winWidth,
+    height: winHeight,
+    minWidth: 840,
+    minHeight: 500,
     center: true,
     parent: null,
     alwaysOnTop: true,
