@@ -4561,23 +4561,87 @@
         </div>
     </div>
 
-    <!-- Modal: Sale Return Receipt (Thermal Print) -->
-    <div id="modalReturnReceipt" class="modal-overlay hidden">
-        <div class="modal-card sale-receipt-modal-content">
-            <div class="modal-header" style="background: #fef2f2; border-bottom-color: #fecaca;">
-                <h2 class="modal-title" style="color: #b91c1c;">Sale Return Credit Memo</h2>
-                <button id="btnCloseReturnReceipt" class="modal-close-btn">&times;</button>
+    <!-- Modal: Sale Return Print Studio & Multi-Template Preview Panel -->
+    <div id="modalReturnReceipt" class="modal-overlay hidden" style="z-index: 10006;">
+        <div class="modal-card sale-print-studio-modal"
+            style="max-width: 980px; width: 95vw; height: 92vh; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; box-shadow: 0 25px 60px rgba(0,0,0,0.35);">
+            <!-- Print Studio Header -->
+            <div class="modal-header"
+                style="background: linear-gradient(135deg, #0f172a, #1e293b); color: #fff; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <div
+                        style="background: rgba(220, 38, 38, 0.25); border: 1px solid #dc2626; width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 17px;">
+                        ↩️
+                    </div>
+                    <div>
+                        <h2 class="modal-title"
+                            style="color: #fff; font-size: 1.1rem; font-weight: 800; margin: 0; line-height: 1.2;">Sale
+                            Return Print Studio</h2>
+                        <span id="returnPrintStudioBadge"
+                            style="font-size: 11px; color: #94a3b8; font-weight: 600;">Interactive Preview & Template
+                            Selection</span>
+                    </div>
+                </div>
+                <button id="btnCloseReturnReceipt" type="button" class="modal-close-btn"
+                    style="color: #cbd5e1; font-size: 24px; padding: 0 6px;">&times;</button>
             </div>
-            <div id="thermalReturnReceiptPrintArea" class="modal-body" style="padding: 0;">
-                <!-- Dynamically rendered return receipt -->
+
+            <!-- Print Studio Toolbar -->
+            <div class="sale-print-toolbar"
+                style="background: #f8fafc; border-bottom: 1.5px solid #e2e8f0; padding: 10px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; flex-shrink: 0;">
+                <!-- Template Selection Segment -->
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span
+                        style="font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.03em;">Template:</span>
+                    <div class="return-tpl-btn-group"
+                        style="display: inline-flex; background: #e2e8f0; padding: 3px; border-radius: 8px; gap: 2px;">
+                        <button type="button" class="sale-tpl-btn return-tpl-btn" data-tpl="a4" title="Full Page A4 Official Return Memo">
+                            📄 A4 Full Page
+                        </button>
+                        <button type="button" class="sale-tpl-btn return-tpl-btn active" data-tpl="thermal"
+                            title="Continuous Thermal Receipt Roll">
+                            🧾 Thermal Roll
+                        </button>
+                    </div>
+
+                    <!-- Thermal Width Sub-Option -->
+                    <div id="returnThermalWidthBox"
+                        style="display: inline-flex; align-items: center; gap: 6px; margin-left: 6px;">
+                        <label style="font-size: 11.5px; font-weight: 600; color: #64748b; margin: 0;">Roll
+                            Width:</label>
+                        <select id="returnThermalWidthSelect" class="form-control form-control-sm"
+                            style="width: 85px; height: 28px; font-size: 11.5px; font-weight: 700;">
+                            <option value="80mm" selected>80mm</option>
+                            <option value="58mm">58mm</option>
+                        </select>
+                    </div>
+                </div>
             </div>
-            <div class="modal-footer" style="justify-content: space-between;">
-                <span style="font-size: 0.75rem; color: var(--text-secondary);">Thermal 80mm & A4 compatible</span>
+
+            <!-- Dynamic Live Print Preview Container -->
+            <div id="thermalReturnReceiptPrintArea" class="modal-body sale-print-preview-viewport"
+                style="flex: 1; min-height: 0; padding: 24px; overflow-y: auto; background: #475569; display: flex; justify-content: center; align-items: flex-start;">
+                <!-- Live rendered return document injected here -->
+            </div>
+
+            <!-- Print Studio Footer -->
+            <div class="modal-footer"
+                style="background: #ffffff; border-top: 1px solid #e2e8f0; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <span style="font-size: 11.5px; color: #64748b;">Shortcuts: <kbd
+                            style="background: #f1f5f9; padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 700;">Ctrl+P</kbd>
+                        Print | <kbd
+                            style="background: #f1f5f9; padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-weight: 700;">Esc</kbd>
+                        Close</span>
+                </div>
                 <div style="display: flex; gap: 8px;">
-                    <button type="button" class="btn btn-secondary"
-                        onclick="document.getElementById('modalReturnReceipt').classList.add('hidden')">Close</button>
-                    <button type="button" id="btnDoPrintReturnReceipt" class="btn btn-primary"
-                        style="background: #dc2626; border-color: #dc2626;">🖨️ Print Memo</button>
+                    <button type="button" class="btn btn-secondary btn-sm"
+                        onclick="document.getElementById('modalReturnReceipt').classList.add('hidden')">Cancel</button>
+                    <button type="button" id="btnDoPrintReturnReceipt" class="btn btn-primary btn-sm"
+                        style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; padding: 6px 18px; background: #dc2626; border-color: #dc2626; box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);">
+                        <span>🖨️</span>
+                        <span>Print Memo</span>
+                    </button>
                 </div>
             </div>
         </div>

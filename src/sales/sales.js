@@ -1313,6 +1313,8 @@
         e.preventDefault();
         if (el.modalReceipt && !el.modalReceipt.classList.contains('hidden')) {
           doPrintSaleBill();
+        } else if (retEl.modalReceipt && !retEl.modalReceipt.classList.contains('hidden')) {
+          doPrintReturnBill();
         } else if (currentSaleSubTab === 'return') {
           if (retEl.btnPrint) retEl.btnPrint.click();
         } else {
@@ -5117,6 +5119,10 @@
     retEl.receiptArea = document.getElementById('thermalReturnReceiptPrintArea');
     retEl.btnCloseReceipt = document.getElementById('btnCloseReturnReceipt');
     retEl.btnDoPrintReceipt = document.getElementById('btnDoPrintReturnReceipt');
+    retEl.tplButtons = retEl.modalReceipt ? retEl.modalReceipt.querySelectorAll('.return-tpl-btn') : null;
+    retEl.thermalWidthBox = document.getElementById('returnThermalWidthBox');
+    retEl.thermalWidthSelect = document.getElementById('returnThermalWidthSelect');
+    retEl.printStudioBadge = document.getElementById('returnPrintStudioBadge');
 
     retEl.modalHistory = document.getElementById('modalReturnHistory');
     retEl.historyTableBody = document.getElementById('returnHistoryTableBody');
@@ -6129,21 +6135,547 @@
     switchSaleSubTab('return');
   }
 
+  // ========================================================
+  // SALE RETURN PRINT STUDIO & MULTI-TEMPLATE ENGINE
+  // ========================================================
+  const returnPrintStudioState = {
+    r: null,
+    items: [],
+    cfg: null,
+    template: 'thermal',
+    paperWidth: '80mm'
+  };
+
+  function getReturnPrintStudioValues() {
+    const r = returnPrintStudioState.r || {};
+    const items = returnPrintStudioState.items || [];
+    const cfg = returnPrintStudioState.cfg || {};
+
+    let formattedDate = '';
+    try {
+      const d = r.entryDate ? new Date(r.entryDate) : new Date();
+      if (!isNaN(d.getTime())) {
+        formattedDate = d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+      } else {
+        formattedDate = r.entryDate || new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+      }
+    } catch (_) {
+      formattedDate = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    }
+    const formattedTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+
+    const returnNo = cleanInvoiceEmoji(r.returnNo || 'SR-0001');
+    const customerTitle = cleanInvoiceEmoji(r.partyTitle || 'Walk-in Customer');
+    const refundMode = cleanInvoiceEmoji(r.refundMode || 'Credit');
+    const saleVoucherRef = cleanInvoiceEmoji(r.saleVoucherRef || '');
+
+    const calculatedGross = items.reduce((sum, it) => {
+      const qty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
+      const rate = Number(it.returnRate ?? it.rate ?? it.unitPrice ?? it.salePrice ?? it.retailPrice ?? it.wholesalePrice ?? 0);
+      return sum + Number(it.netAmount ?? (qty * rate) ?? 0);
+    }, 0);
+
+    const totalRefund = Number((r.totalAmount !== undefined && r.totalAmount !== null) ? r.totalAmount : calculatedGross);
+    const deduction = Math.max(0, calculatedGross - totalRefund);
+
+    let totalPieces = Number(r.totalPieces || 0);
+    if (!totalPieces) {
+      items.forEach(it => {
+        totalPieces += Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
+      });
+    }
+
+    return {
+      r,
+      items,
+      cfg,
+      formattedDate,
+      formattedTime,
+      returnNo,
+      customerTitle,
+      customerPhone: r.customerPhone || '',
+      areaName: r.areaName || '',
+      saleVoucherRef,
+      refundMode,
+      totalRefund,
+      calculatedGross,
+      deduction,
+      totalPieces,
+      paperWidth: returnPrintStudioState.paperWidth || '80mm'
+    };
+  }
+
+  function renderThermalReturnBill(data) {
+    const {
+      cfg, formattedDate, returnNo, customerTitle, customerPhone, areaName,
+      refundMode, saleVoucherRef, items, totalRefund, calculatedGross, deduction,
+      totalPieces, paperWidth, r
+    } = data;
+
+    const currentReturnObj = r || {};
+    let selectedCust = (typeof returnState !== 'undefined' && returnState.selectedCustomer) ? returnState.selectedCustomer : null;
+    if (!selectedCust && currentReturnObj.partyId && currentReturnObj.partyId !== 'walk-in') {
+      selectedCust = (sharedAllParties || []).find(p => String(p.id) === String(currentReturnObj.partyId));
+    }
+    if (!selectedCust && currentReturnObj.partyTitle) {
+      const cleanTitle = String(currentReturnObj.partyTitle).trim().toLowerCase();
+      if (cleanTitle && !cleanTitle.includes('walk-in')) {
+        selectedCust = (sharedAllParties || []).find(p => {
+          const pName = String(p.name || p.partyTitle || '').trim().toLowerCase();
+          return pName === cleanTitle || pName.includes(cleanTitle) || cleanTitle.includes(pName);
+        });
+      }
+    }
+    selectedCust = selectedCust || {};
+
+    const companyTitle = cleanInvoiceEmoji(cfg.title || 'Shahzaib Traders');
+    const companyPhone = cleanInvoiceEmoji(cfg.phone || '0305 6838804');
+    const companyAddress = cleanInvoiceEmoji(cfg.address || 'Wah Cantt');
+
+    const region = cleanInvoiceEmoji(currentReturnObj.region || selectedCust.provinceName || 'Punjab');
+    const territory = cleanInvoiceEmoji(currentReturnObj.territory || selectedCust.cityName || selectedCust.provinceName || 'Punjab');
+    const town = cleanInvoiceEmoji(currentReturnObj.town || selectedCust.cityName || areaName || currentReturnObj.areaName || 'Wah cantt');
+    const sector = cleanInvoiceEmoji(currentReturnObj.sector || areaName || currentReturnObj.areaName || selectedCust.areaName || selectedCust.address || 'wah cantt');
+
+    const cleanCustomer = cleanInvoiceEmoji(customerTitle || currentReturnObj.partyTitle || selectedCust.name || 'Walk-in Customer');
+    const cleanCustPhone = cleanInvoiceEmoji(customerPhone || currentReturnObj.customerPhone || selectedCust.phone || '');
+
+    // Extract clean number for the inverted badge (e.g. 15 or 835)
+    let returnBadgeText = returnNo;
+    const matchNum = returnNo.match(/(?:ST-SR-|SR-)?0*([1-9]\d*|\d+)/i);
+    if (matchNum && matchNum[1]) {
+      returnBadgeText = matchNum[1];
+    } else if (!returnBadgeText) {
+      returnBadgeText = '1';
+    }
+
+    const docTitle = 'Sale Return Information';
+    const thermalDate = formatThermalDate(currentReturnObj.entryDate || formattedDate);
+    const printDateTime = formatThermalPrintDateTime();
+
+    let itemsRows = '';
+    (items || []).forEach(it => {
+      const name = cleanInvoiceEmoji(it.productTitle || it.title || it.name || it.productCode || 'Item');
+      const qty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
+      const rate = Number(it.returnRate ?? it.rate ?? it.unitPrice ?? it.salePrice ?? it.retailPrice ?? it.wholesalePrice ?? 0);
+      const lineTotal = Number(it.netAmount ?? it.totalAmount ?? (qty * rate) ?? 0);
+
+      itemsRows += `
+        <tr>
+          <td class="col-td-prod">${window.escapeHtml(name)}</td>
+          <td class="col-td-pack">${qty}</td>
+          <td class="col-td-price">${rate.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+          <td class="col-td-amt">${lineTotal.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+        </tr>
+      `;
+    });
+
+    if (!itemsRows) {
+      itemsRows = `<tr><td colspan="4" style="text-align:center; padding: 6px;">No items</td></tr>`;
+    }
+
+    const itemsCount = (items || []).length;
+    const footerText = cleanInvoiceEmoji(cfg.footer || 'Shahzaib Traders Management System');
+
+    return `
+      <div class="sale-doc-thermal" data-paper-size="${paperWidth || '80mm'}">
+        <!-- Store Header -->
+        <div class="thermal-receipt-header">
+          <div class="thermal-company-name">${window.escapeHtml(companyTitle)}</div>
+          <div class="thermal-company-phone">${window.escapeHtml(companyPhone)}</div>
+          <div class="thermal-company-address">${window.escapeHtml(companyAddress)}</div>
+        </div>
+
+        <div class="thermal-divider-line"></div>
+        <div class="thermal-doc-title">${window.escapeHtml(docTitle)}</div>
+        <div class="thermal-divider-line"></div>
+
+        <!-- Customer & Return Metadata Grid -->
+        <div class="thermal-meta-grid">
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Region:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(region)}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Territory:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(territory)}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Town:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(town)}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Sector:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(sector)}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Customer:</span>
+            <span class="thermal-meta-val thermal-val-bold">${window.escapeHtml(cleanCustomer)}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Phone:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(cleanCustPhone || '-')}</span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Return No.</span>
+            <span class="thermal-meta-val">
+              <span class="thermal-bill-badge">${window.escapeHtml(returnBadgeText)}</span>
+            </span>
+          </div>
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Date:</span>
+            <span class="thermal-meta-val">${window.escapeHtml(thermalDate)}</span>
+          </div>
+          ${saleVoucherRef ? `
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Orig Bill:</span>
+            <span class="thermal-meta-val font-bold">${window.escapeHtml(saleVoucherRef)}</span>
+          </div>` : ''}
+          <div class="thermal-meta-row">
+            <span class="thermal-meta-lbl">Mode:</span>
+            <span class="thermal-meta-val font-bold">${window.escapeHtml(refundMode || 'Credit')} Refund</span>
+          </div>
+        </div>
+
+        <!-- Items Table -->
+        <table class="thermal-items-table">
+          <thead>
+            <tr>
+              <th class="col-th-prod">Product</th>
+              <th class="col-th-pack">Pack</th>
+              <th class="col-th-price">Price</th>
+              <th class="col-th-amt">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsRows}
+          </tbody>
+        </table>
+
+        <!-- Boxed Summary Container -->
+        <div class="thermal-totals-box">
+          <div class="thermal-items-count">No. of Items: ${itemsCount} (${totalPieces} pcs)</div>
+          <div class="thermal-totals-list">
+            ${(deduction > 0) ? `
+            <div class="thermal-total-line">
+              <span class="total-lbl">Gross Return:</span>
+              <span class="total-val">${calculatedGross.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+            </div>
+            <div class="thermal-total-line">
+              <span class="total-lbl">Deduction:</span>
+              <span class="total-val">-${deduction.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+            </div>` : ''}
+            <div class="thermal-total-line thermal-remaining-line">
+              <span class="total-lbl">TOTAL REFUND:</span>
+              <span class="total-val">${totalRefund.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Signatures & Footer -->
+        <div class="thermal-signature-row">
+          <span>Signature: __________________</span>
+        </div>
+
+        <div class="thermal-thanks">THANKS FOR VISIT HERE</div>
+
+        <div class="thermal-print-datetime">
+          Print Datetime: ${window.escapeHtml(printDateTime)}
+        </div>
+
+        ${footerText ? `
+        <div class="thermal-website-footer">
+          ${window.escapeHtml(footerText)}
+        </div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderA4ReturnBill(data) {
+    const {
+      cfg, formattedDate, returnNo, customerTitle, customerPhone,
+      areaName, refundMode, saleVoucherRef, items, totalRefund,
+      calculatedGross, deduction, totalPieces, r
+    } = data;
+
+    const currentReturnObj = r || {};
+    let selectedCust = (typeof returnState !== 'undefined' && returnState.selectedCustomer) ? returnState.selectedCustomer : null;
+    if (!selectedCust && currentReturnObj.partyId && currentReturnObj.partyId !== 'walk-in') {
+      selectedCust = (sharedAllParties || []).find(p => String(p.id) === String(currentReturnObj.partyId));
+    }
+    if (!selectedCust && currentReturnObj.partyTitle) {
+      const cleanTitle = String(currentReturnObj.partyTitle).trim().toLowerCase();
+      if (cleanTitle && !cleanTitle.includes('walk-in')) {
+        selectedCust = (sharedAllParties || []).find(p => {
+          const pName = String(p.name || p.partyTitle || '').trim().toLowerCase();
+          return pName === cleanTitle || pName.includes(cleanTitle) || cleanTitle.includes(pName);
+        });
+      }
+    }
+    selectedCust = selectedCust || {};
+
+    const companyTitle = cleanInvoiceEmoji(cfg.title || 'Shahzaib Traders');
+    const subtitle = cleanInvoiceEmoji(cfg.subtitle || 'Dealers in Electrical Goods & Accessories');
+    const address = cleanInvoiceEmoji(cfg.address || 'Main Bazar, Electrical Market, Lahore');
+    const phone = cleanInvoiceEmoji(cfg.phone || '0300-1234567');
+    const taxNumber = cleanInvoiceEmoji(cfg.taxNumber || cfg.ntn || '');
+    const email = cleanInvoiceEmoji(cfg.contactEmail || cfg.email || 'info@shahzaibtraders.com');
+    const checksNote = cleanInvoiceEmoji(cfg.checksPayableNote || ('Make all checks payable to ' + companyTitle));
+    const enquiriesNote = cleanInvoiceEmoji(cfg.enquiriesNote || ('Should you have any enquiries concerning this return memo, please contact ' + phone));
+    const cleanCustomer = cleanInvoiceEmoji(customerTitle || currentReturnObj.partyTitle || selectedCust.name || 'Walk-in Customer');
+    const cleanCustPhone = cleanInvoiceEmoji(customerPhone || currentReturnObj.customerPhone || selectedCust.phone || '');
+    const cleanCustArea = cleanInvoiceEmoji(areaName || currentReturnObj.areaName || selectedCust.areaName || '');
+    const cleanReturnNo = cleanInvoiceEmoji(returnNo || currentReturnObj.returnNo || 'SR-0001');
+    const bigTitleText = 'Sale Return Memo';
+    const terms = cleanInvoiceEmoji(cfg.invoiceTerms || cfg.footer || '1. All returned items have been checked and restocked into inventory.\n2. In case of ledger party, customer account ledger has been credited accordingly.\n3. Keep this memo for audit and accounting reconciliation.');
+
+    let itemsRows = '';
+    const realCount = (items || []).length;
+    (items || []).forEach((it, idx) => {
+      const name = cleanInvoiceEmoji(it.productTitle || it.title || it.name || it.productCode || 'Item');
+      const code = cleanInvoiceEmoji(it.productCode || it.code || String(112233 + idx));
+      const totalQty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
+      const rate = Number(it.returnRate ?? it.rate ?? it.unitPrice ?? it.salePrice ?? it.retailPrice ?? it.wholesalePrice ?? 0);
+      const lineTotal = Number(it.netAmount ?? it.totalAmount ?? (totalQty * rate) ?? 0);
+      const rowClass = (idx % 2 === 0) ? 'item-row-odd' : 'item-row-even';
+
+      itemsRows += `
+        <tr class="${rowClass}">
+          <td class="col-item-no">${window.escapeHtml(code)}</td>
+          <td class="col-item-desc">${window.escapeHtml(name)}</td>
+          <td class="col-item-qty">${totalQty}</td>
+          <td class="col-item-price">${rate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td class="col-item-total">${lineTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        </tr>
+      `;
+    });
+
+    // Fill down table rows up to 12 rows exactly matching sales invoice
+    const targetRows = 12;
+    const fillerNeeded = Math.max(0, targetRows - realCount);
+    for (let f = 0; f < fillerNeeded; f++) {
+      const fillerClass = ((realCount + f) % 2 === 0) ? 'item-row-odd' : 'item-row-even';
+      itemsRows += `
+        <tr class="filler-row ${fillerClass}">
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td style="text-align: center; color: #64748b;">-</td>
+        </tr>
+      `;
+    }
+
+    const customerId = cleanInvoiceEmoji(currentReturnObj.partyCode || currentReturnObj.partyId || (currentReturnObj.partyTitle ? 'CUST-' + String(Math.abs(currentReturnObj.partyTitle.split('').reduce((a,b)=>{a=((a<<5)-a)+b.charCodeAt(0);return a&a},0))).slice(0,5) : 'CUST-0042'));
+
+    return `
+      <div class="invoice-container invoice-a4">
+        <!-- Top Section -->
+        <div>
+          <div class="a4-header-row">
+            <div>
+              <h1 class="a4-company-name">${window.escapeHtml(companyTitle)}</h1>
+              <div class="a4-company-slogan">${window.escapeHtml(subtitle)}</div>
+              <div class="a4-logo-box">
+                <img src="assets/full-logo.png" alt="${window.escapeHtml(companyTitle)}" class="a4-logo-img" onerror="this.onerror=null; this.src='assets/circle-logo.png'; this.onerror=()=>{ this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='block'; };">
+                <span class="a4-insert-logo-text" style="display: none;">Insert Your Logo</span>
+              </div>
+            </div>
+            <div>
+              <div class="a4-invoice-big-title" style="color: #dc2626;">${window.escapeHtml(bigTitleText)}</div>
+              <table class="a4-meta-table">
+                <tr>
+                  <td class="a4-meta-lbl">Date:</td>
+                  <td class="a4-meta-val">${formattedDate}</td>
+                </tr>
+                <tr>
+                  <td class="a4-meta-lbl">Return Memo #:</td>
+                  <td class="a4-meta-val font-bold" style="color: #dc2626;">${window.escapeHtml(cleanReturnNo)}</td>
+                </tr>
+                <tr>
+                  <td class="a4-meta-lbl">Customer ID:</td>
+                  <td class="a4-meta-val">${window.escapeHtml(customerId)}</td>
+                </tr>
+                <tr>
+                  <td class="a4-meta-lbl">Orig Invoice #:</td>
+                  <td class="a4-meta-val">${window.escapeHtml(saleVoucherRef || 'N/A')}</td>
+                </tr>
+                <tr>
+                  <td class="a4-meta-lbl">Refund Mode:</td>
+                  <td class="a4-meta-val font-bold">${window.escapeHtml(refundMode || 'Credit')} Refund</td>
+                </tr>
+              </table>
+            </div>
+          </div>
+
+          <!-- Bill To / Return Info Row -->
+          <div class="a4-parties-row">
+            <div class="a4-party-box">
+              <div class="navy-bar-header" style="background: #1e293b;">Customer / Party:</div>
+              <div class="a4-party-content">
+                <div class="a4-party-name">${window.escapeHtml(cleanCustomer)}</div>
+                <div>${window.escapeHtml(currentReturnObj.companyName || selectedCust.companyName || cleanCustomer)}</div>
+                <div>${window.escapeHtml(cleanCustArea || 'Main Market')}</div>
+                <div>${window.escapeHtml(currentReturnObj.cityName || selectedCust.cityName || 'Wah Cantt, Punjab')}</div>
+                <div>${cleanCustPhone ? ('Phone: ' + window.escapeHtml(cleanCustPhone)) : ''}</div>
+              </div>
+            </div>
+            <div class="a4-party-box">
+              <div class="navy-bar-header" style="background: #1e293b;">Return Voucher Details:</div>
+              <div class="a4-party-content">
+                <div class="a4-party-name">${window.escapeHtml(refundMode || 'Credit')} Return</div>
+                <div>Original Bill Ref: <strong>${window.escapeHtml(saleVoucherRef || 'Direct Stock Return')}</strong></div>
+                <div>Items Returned: <strong>${realCount} items (${totalPieces} pcs)</strong></div>
+                <div>Reason: ${window.escapeHtml(currentReturnObj.description || currentReturnObj.returnReason || 'Stock Restocked to Inventory')}</div>
+                <div>Stock Status: Restocked to Active Inventory</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Metadata Strip -->
+          <table class="a4-meta-strip-table">
+            <thead>
+              <tr>
+                <th style="width: 17%;">Processed By</th>
+                <th style="width: 17%;">Return Channel</th>
+                <th style="width: 17%;">Stock Action</th>
+                <th style="width: 17%;">Refund Mode</th>
+                <th style="width: 16%;">Return Date</th>
+                <th style="width: 16%;">Entry Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>${window.escapeHtml(currentReturnObj.bookedBy || 'Shahzaib Traders')}</td>
+                <td>Store Counter</td>
+                <td>Restocked to Inventory</td>
+                <td>${refundMode || 'Credit'}</td>
+                <td>${formattedDate}</td>
+                <td>${formattedDate}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <!-- Items Table -->
+          <div class="a4-table-wrapper">
+            <table class="a4-items-table">
+              <thead>
+                <tr>
+                  <th style="width: 14%;">Item #</th>
+                  <th style="width: 48%;">Description</th>
+                  <th style="width: 10%; text-align: center;">Qty</th>
+                  <th style="width: 14%; text-align: right;">Return Rate</th>
+                  <th style="width: 14%; text-align: right;">Line Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${itemsRows}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Bottom Split: Notes & Totals -->
+          <div class="a4-bottom-split-row">
+            <div class="a4-notes-box-wrapper">
+              <div class="navy-bar-header" style="background: #1e293b;">Special Notes and Instructions</div>
+              <div class="a4-notes-box-content">
+                ${window.escapeHtml(terms)}
+                ${currentReturnObj.description ? `<div style="margin-top: 6px; font-weight: 700; color: #dc2626;">* Remarks: ${window.escapeHtml(currentReturnObj.description)}</div>` : ''}
+              </div>
+            </div>
+            <div class="a4-totals-wrapper">
+              <table class="a4-totals-table">
+                ${(deduction > 0) ? `
+                <tr>
+                  <td class="a4-tot-lbl">Subtotal</td>
+                  <td class="a4-tot-curr">Rs</td>
+                  <td class="a4-tot-val">${calculatedGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                </tr>
+                <tr>
+                  <td class="a4-tot-lbl">Deduction</td>
+                  <td class="a4-tot-curr">Rs</td>
+                  <td class="a4-tot-val">-${deduction.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                </tr>` : ''}
+                <tr class="total-highlight-row" style="background: #fef2f2;">
+                  <td class="a4-tot-lbl" style="color: #b91c1c; font-weight: 800;">TOTAL REFUND</td>
+                  <td class="a4-tot-curr" style="color: #b91c1c;">Rs</td>
+                  <td class="a4-tot-val" style="color: #b91c1c; font-weight: 900;">${totalRefund.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                </tr>
+                <tr class="balance-highlight-row">
+                  <td class="a4-tot-lbl">Disbursement Mode</td>
+                  <td class="a4-tot-curr"></td>
+                  <td class="a4-tot-val" style="color: #15803d; font-weight: 800;">${refundMode === 'Cash' ? 'Cash Handed Over' : 'Credited to Ledger'}</td>
+                </tr>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pinned Bottom Footer -->
+        <footer class="a4-footer">
+          <div class="a4-checks-payable">${window.escapeHtml(checksNote)}</div>
+          <div class="a4-thank-you">Thank you for your business!</div>
+          <div class="a4-enquiries">${window.escapeHtml(enquiriesNote)}</div>
+          <div class="a4-footer-divider"></div>
+          <div class="a4-footer-address">${window.escapeHtml(address)}</div>
+          <div class="a4-footer-contacts">Tel: ${window.escapeHtml(phone)}${taxNumber ? ' • NTN: ' + window.escapeHtml(taxNumber) : ''}${email ? ' • Email: ' + window.escapeHtml(email) : ''}</div>
+        </footer>
+      </div>
+    `;
+  }
+
+  function renderReturnPrintStudioPreview() {
+    if (!retEl.receiptArea) return;
+    const data = getReturnPrintStudioValues();
+    const tpl = returnPrintStudioState.template;
+
+    if (tpl === 'a4') {
+      retEl.receiptArea.innerHTML = renderA4ReturnBill(data);
+    } else {
+      retEl.receiptArea.innerHTML = renderThermalReturnBill(data);
+    }
+  }
+
+  function doPrintReturnBill() {
+    const tpl = returnPrintStudioState.template;
+    const width = returnPrintStudioState.paperWidth || '80mm';
+
+    let printStyle = document.getElementById('saleBillDynamicPrintStyle');
+    if (!printStyle) {
+      printStyle = document.createElement('style');
+      printStyle.id = 'saleBillDynamicPrintStyle';
+      document.head.appendChild(printStyle);
+    }
+
+    if (tpl === 'a4') {
+      printStyle.innerHTML = `@page { size: A4 portrait; margin: 0; }`;
+    } else {
+      printStyle.innerHTML = `@page { size: auto; margin: 0; }`;
+    }
+
+    let contentHtml = retEl.receiptArea ? retEl.receiptArea.innerHTML : '';
+    if (!contentHtml || !contentHtml.trim()) {
+      const data = getReturnPrintStudioValues();
+      if (tpl === 'a4') contentHtml = renderA4ReturnBill(data);
+      else contentHtml = renderThermalReturnBill(data);
+    }
+
+    document.body.classList.add('printing-return-bill');
+
+    printIsolatedHtml(contentHtml, { template: tpl, paperWidth: width });
+
+    const cleanup = () => {
+      document.body.classList.remove('printing-return-bill');
+      window.removeEventListener('afterprint', cleanup);
+    };
+
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(cleanup, 2500);
+  }
+
   async function openReturnReceiptModal(data) {
     if (!retEl.modalReceipt || !retEl.receiptArea) return;
     const items = data.items || [];
-    let formattedDate = '';
-    try {
-      const d = data.entryDate ? new Date(data.entryDate) : new Date();
-      if (!isNaN(d.getTime())) {
-        formattedDate = d.toLocaleDateString('en-GB');
-      } else {
-        formattedDate = data.entryDate || new Date().toLocaleDateString('en-GB');
-      }
-    } catch (_) {
-      formattedDate = new Date().toLocaleDateString('en-GB');
-    }
-    const formattedTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 
     // Load Live Settings configured in Settings
     let cfg = {
@@ -6169,6 +6701,7 @@
         if (set.address) cfg.address = set.address;
         if (set.contactPhone) cfg.phone = set.contactPhone;
         if (set.taxNumber || set.ntn || set.strn) cfg.taxNumber = set.taxNumber || set.ntn || set.strn;
+        if (set.invoiceTerms) cfg.invoiceTerms = set.invoiceTerms;
         if (set.receiptFooterNote) cfg.footer = set.receiptFooterNote;
         if (set.paperSize) cfg.paperSize = set.paperSize;
         if (set.autoPrintVoucher === 'true') cfg.autoPrint = true;
@@ -6177,92 +6710,54 @@
       console.warn('Could not load settings for return receipt:', err);
     }
 
-    let rowsHtml = '';
-    items.forEach((it) => {
-      const name = it.productTitle || it.title || it.name || it.productCode || 'Item';
-      const qty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
-      const rate = Number(it.returnRate ?? it.rate ?? 0);
-      const lineTotal = Number(it.netAmount ?? (qty * rate) ?? 0);
+    returnPrintStudioState.r = data;
+    returnPrintStudioState.items = items;
+    returnPrintStudioState.cfg = cfg;
 
-      rowsHtml += `
-        <tr>
-          <td>${window.escapeHtml(name)}</td>
-          <td style="text-align: center;">${qty}</td>
-          <td style="text-align: right;">${rate.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-          <td style="text-align: right;">${lineTotal.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-        </tr>
-      `;
-    });
+    // Restore saved template & roll width
+    try {
+      const savedTpl = localStorage.getItem('sale_return_template') || localStorage.getItem('sale_bill_template');
+      if (savedTpl && ['a4', 'thermal'].includes(savedTpl)) {
+        returnPrintStudioState.template = savedTpl;
+      } else if (cfg.paperSize === 'A4') {
+        returnPrintStudioState.template = 'a4';
+      } else {
+        returnPrintStudioState.template = 'thermal';
+      }
+      const savedWidth = localStorage.getItem('sale_thermal_width') || (cfg.paperSize === '58mm' ? '58mm' : '80mm');
+      if (savedWidth && ['80mm', '58mm'].includes(savedWidth)) {
+        returnPrintStudioState.paperWidth = savedWidth;
+        if (retEl.thermalWidthSelect) retEl.thermalWidthSelect.value = savedWidth;
+      }
+    } catch (_) {}
 
-    const returnNo = data.returnNo || 'SR-0001';
-    const totalRefund = Number(data.totalAmount || 0);
+    // Update Toolbar Controls
+    if (retEl.tplButtons) {
+      retEl.tplButtons.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tpl === returnPrintStudioState.template);
+      });
+    }
+    if (retEl.thermalWidthBox) {
+      retEl.thermalWidthBox.style.display = (returnPrintStudioState.template === 'thermal') ? 'inline-flex' : 'none';
+    }
+    if (retEl.thermalWidthSelect) {
+      retEl.thermalWidthSelect.value = returnPrintStudioState.paperWidth;
+    }
+    if (retEl.printStudioBadge) {
+      const rNo = data.returnNo || 'SR';
+      const cName = data.partyTitle || 'Customer';
+      retEl.printStudioBadge.textContent = `Return Memo: ${rNo} • ${cName}`;
+    }
 
-    retEl.receiptArea.innerHTML = `
-      <div class="thermal-slip-preview-container" style="background: #f1f5f9; padding: 20px; display: flex; justify-content: center; align-items: flex-start; max-height: 72vh; overflow-y: auto;">
-        <div class="thermal-slip-paper" data-paper-size="${cfg.paperSize}">
-          <div class="thermal-slip-header">
-            <div class="thermal-slip-title">${window.escapeHtml(cfg.title)}</div>
-            ${cfg.subtitle ? `<div class="thermal-slip-meta">${window.escapeHtml(cfg.subtitle)}</div>` : ''}
-            ${cfg.address ? `<div class="thermal-slip-meta">${window.escapeHtml(cfg.address)}</div>` : ''}
-            ${cfg.phone ? `<div class="thermal-slip-meta">Ph: ${window.escapeHtml(cfg.phone)}</div>` : ''}
-            ${cfg.taxNumber ? `<div class="thermal-slip-meta">${window.escapeHtml(cfg.taxNumber)}</div>` : ''}
-          </div>
+    // Render Preview
+    renderReturnPrintStudioPreview();
 
-          <div class="thermal-slip-row">
-            <span>Return Slip: <strong>${window.escapeHtml(returnNo)}</strong></span>
-            <span>${formattedDate} ${formattedTime}</span>
-          </div>
-          <div class="thermal-slip-row">
-            <span>Customer: <strong>${window.escapeHtml(data.partyTitle || 'Customer')}</strong></span>
-            <span>${window.escapeHtml(data.refundMode || 'Cash')} Return</span>
-          </div>
-          ${data.saleVoucherRef ? `
-          <div class="thermal-slip-row">
-            <span>Orig Invoice Ref:</span>
-            <strong>${window.escapeHtml(data.saleVoucherRef)}</strong>
-          </div>` : ''}
-
-          <table class="thermal-slip-table">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th style="text-align: center;">Qty</th>
-                <th style="text-align: right;">Rate</th>
-                <th style="text-align: right;">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml || '<tr><td colspan="4" style="text-align:center; padding: 8px;">No returned items</td></tr>'}
-            </tbody>
-          </table>
-
-          <div class="thermal-slip-totals">
-            <div class="thermal-slip-row">
-              <span>Items Returned:</span>
-              <span><strong>${items.length}</strong> (${data.totalPieces || 0} pcs)</span>
-            </div>
-            <div class="thermal-slip-grandtotal" style="color: #b91c1c;">
-              <span>TOTAL REFUND:</span>
-              <span>Rs ${totalRefund.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
-            </div>
-          </div>
-
-          <div class="thermal-slip-barcode">||||| | |||| ||| |||||</div>
-          <div class="thermal-slip-meta" style="text-align: center;">* ${window.escapeHtml(returnNo)} *</div>
-
-          <div class="thermal-slip-footer">
-            *** Stock returned to inventory ***
-${window.escapeHtml(cfg.footer)}
-          </div>
-        </div>
-      </div>
-    `;
-
+    // Show Studio Modal
     retEl.modalReceipt.classList.remove('hidden');
 
     if (cfg.autoPrint) {
       setTimeout(() => {
-        printIsolatedHtml(retEl.receiptArea ? retEl.receiptArea.innerHTML : '', { template: 'thermal', paperWidth: '80mm' });
+        doPrintReturnBill();
       }, 350);
     }
   }
@@ -6782,7 +7277,35 @@ ${window.escapeHtml(cfg.footer)}
     }
     if (retEl.btnDoPrintReceipt) {
       retEl.btnDoPrintReceipt.addEventListener('click', () => {
-        printIsolatedHtml(retEl.receiptArea ? retEl.receiptArea.innerHTML : '', { template: 'thermal', paperWidth: '80mm' });
+        doPrintReturnBill();
+      });
+    }
+
+    if (retEl.tplButtons) {
+      retEl.tplButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tpl = btn.dataset.tpl;
+          if (!tpl) return;
+          returnPrintStudioState.template = tpl;
+          try {
+            localStorage.setItem('sale_return_template', tpl);
+          } catch (_) {}
+          retEl.tplButtons.forEach(b => b.classList.toggle('active', b === btn));
+          if (retEl.thermalWidthBox) {
+            retEl.thermalWidthBox.style.display = (tpl === 'thermal') ? 'inline-flex' : 'none';
+          }
+          renderReturnPrintStudioPreview();
+        });
+      });
+    }
+
+    if (retEl.thermalWidthSelect) {
+      retEl.thermalWidthSelect.addEventListener('change', (e) => {
+        returnPrintStudioState.paperWidth = e.target.value;
+        try {
+          localStorage.setItem('sale_thermal_width', e.target.value);
+        } catch (_) {}
+        renderReturnPrintStudioPreview();
       });
     }
 
@@ -6876,6 +7399,10 @@ ${window.escapeHtml(cfg.footer)}
     getProfitMethod: () => saleState.profitMethod,
     renderA4SaleBill,
     renderThermalSaleBill,
+    renderA4ReturnBill,
+    renderThermalReturnBill,
+    renderA4ReturnBill,
+    renderThermalReturnBill,
     switchSubTab: switchSaleSubTab,
     openAddSaleModal,
     closeAddSaleModal,
@@ -7109,7 +7636,9 @@ ${window.escapeHtml(cfg.footer)}
       });
     },
     renderA4SaleBill,
-    renderThermalSaleBill
+    renderThermalSaleBill,
+    renderA4ReturnBill,
+    renderThermalReturnBill
   };
 
   // Auto initialize on DOM ready

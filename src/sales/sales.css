@@ -5161,6 +5161,12 @@
   box-shadow: 0 1px 3px rgba(2, 132, 199, 0.35);
 }
 
+.return-tpl-btn.active {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.35) !important;
+}
+
 .sale-print-preview-viewport {
   background: #475569 !important;
   padding: 24px !important;
@@ -5842,13 +5848,16 @@
 
 /* Print Rules Overrides (Main Window Fallback) */
 @media print {
-  body.printing-sale-bill > :not(#modalSaleReceipt) {
+  body.printing-sale-bill > :not(#modalSaleReceipt),
+  body.printing-return-bill > :not(#modalReturnReceipt) {
     display: none !important;
   }
-  body.printing-sale-bill .app-container {
+  body.printing-sale-bill .app-container,
+  body.printing-return-bill .app-container {
     display: none !important;
   }
-  body.printing-sale-bill #modalSaleReceipt {
+  body.printing-sale-bill #modalSaleReceipt,
+  body.printing-return-bill #modalReturnReceipt {
     position: static !important;
     display: block !important;
     background: #ffffff !important;
@@ -5857,7 +5866,8 @@
     width: 100% !important;
     max-width: 100% !important;
   }
-  body.printing-sale-bill #modalSaleReceipt .modal-card {
+  body.printing-sale-bill #modalSaleReceipt .modal-card,
+  body.printing-return-bill #modalReturnReceipt .modal-card {
     position: static !important;
     display: block !important;
     box-shadow: none !important;
@@ -5869,10 +5879,14 @@
   }
   body.printing-sale-bill #modalSaleReceipt .modal-header,
   body.printing-sale-bill #modalSaleReceipt .modal-footer,
-  body.printing-sale-bill #modalSaleReceipt .sale-print-toolbar {
+  body.printing-sale-bill #modalSaleReceipt .sale-print-toolbar,
+  body.printing-return-bill #modalReturnReceipt .modal-header,
+  body.printing-return-bill #modalReturnReceipt .modal-footer,
+  body.printing-return-bill #modalReturnReceipt .sale-print-toolbar {
     display: none !important;
   }
-  body.printing-sale-bill #thermalReceiptPrintArea {
+  body.printing-sale-bill #thermalReceiptPrintArea,
+  body.printing-return-bill #thermalReturnReceiptPrintArea {
     position: static !important;
     display: block !important;
     width: 100% !important;
@@ -5882,7 +5896,8 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  body.printing-sale-bill .invoice-container.invoice-a4 {
+  body.printing-sale-bill .invoice-container.invoice-a4,
+  body.printing-return-bill .invoice-container.invoice-a4 {
     width: 210mm !important;
     height: 297mm !important;
     max-height: 297mm !important;
@@ -5895,7 +5910,8 @@
     page-break-after: avoid !important;
     page-break-inside: avoid !important;
   }
-  body.printing-sale-bill .sale-doc-thermal {
+  body.printing-sale-bill .sale-doc-thermal,
+  body.printing-return-bill .sale-doc-thermal {
     width: 80mm !important;
     max-width: 80mm !important;
     min-width: 80mm !important;
@@ -5906,7 +5922,8 @@
     page-break-after: avoid !important;
     page-break-inside: avoid !important;
   }
-  body.printing-sale-bill .sale-doc-thermal[data-paper-size="58mm"] {
+  body.printing-sale-bill .sale-doc-thermal[data-paper-size="58mm"],
+  body.printing-return-bill .sale-doc-thermal[data-paper-size="58mm"] {
     width: 58mm !important;
     max-width: 58mm !important;
     min-width: 58mm !important;
