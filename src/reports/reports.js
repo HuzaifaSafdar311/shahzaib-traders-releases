@@ -2208,7 +2208,7 @@
     // Full table HTML containing all rows, not just paginated page
     const fullTableHtml = generateFullTableHtml(res);
 
-    dom.printArea.innerHTML = `
+    const reportHtml = `
       <div style="font-family: Arial, sans-serif; padding: 20px; color: #000;">
         <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 14px;">
           <h2 style="margin: 0; font-size: 20px;">${comp.name}</h2>
@@ -2228,7 +2228,16 @@
       </div>
     `;
 
-    window.print();
+    if (dom.printArea) dom.printArea.innerHTML = '';
+    if (typeof window.printIsolatedHtml === 'function') {
+      window.printIsolatedHtml(reportHtml, {
+        template: 'a4',
+        title: `${title} - Shahzaib Traders`
+      });
+    } else {
+      dom.printArea.innerHTML = reportHtml;
+      window.print();
+    }
   }
 
 

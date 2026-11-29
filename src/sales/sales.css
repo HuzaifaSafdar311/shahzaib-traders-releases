@@ -758,17 +758,26 @@
     color: #000000 !important;
     width: 100% !important;
   }
-  body * {
+  body.printing-sale-bill *,
+  body.printing-return-bill * {
     visibility: hidden;
   }
-  #thermalReceiptPrintArea, #thermalReceiptPrintArea *,
-  #thermalReturnReceiptPrintArea, #thermalReturnReceiptPrintArea *,
-  #setPanel-printer .thermal-slip-paper, #setPanel-printer .thermal-slip-paper *,
-  #reportsPrintArea, #reportsPrintArea *,
-  #accountsPrintArea, #accountsPrintArea *,
-  .invoice-container, .invoice-container *,
-  .sale-doc-thermal, .sale-doc-thermal *,
-  .invoice-a4, .invoice-a4 * {
+  body.printing-sale-bill #thermalReceiptPrintArea,
+  body.printing-sale-bill #thermalReceiptPrintArea *,
+  body.printing-return-bill #thermalReturnReceiptPrintArea,
+  body.printing-return-bill #thermalReturnReceiptPrintArea *,
+  body.printing-sale-bill .invoice-container,
+  body.printing-sale-bill .invoice-container *,
+  body.printing-sale-bill .sale-doc-thermal,
+  body.printing-sale-bill .sale-doc-thermal *,
+  body.printing-sale-bill .invoice-a4,
+  body.printing-sale-bill .invoice-a4 *,
+  body.printing-return-bill .invoice-container,
+  body.printing-return-bill .invoice-container *,
+  body.printing-return-bill .sale-doc-thermal,
+  body.printing-return-bill .sale-doc-thermal *,
+  body.printing-return-bill .invoice-a4,
+  body.printing-return-bill .invoice-a4 * {
     visibility: visible !important;
   }
   .modal-overlay, .modal-card {
@@ -786,7 +795,17 @@
   .settings-card-header, .settings-footer-actions, .settings-form-row, .setting-toggle-row {
     display: none !important;
   }
-  #thermalReceiptPrintArea, #thermalReturnReceiptPrintArea {
+  body.printing-sale-bill #thermalReceiptPrintArea {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  body.printing-return-bill #thermalReturnReceiptPrintArea {
     position: absolute;
     left: 0;
     top: 0;

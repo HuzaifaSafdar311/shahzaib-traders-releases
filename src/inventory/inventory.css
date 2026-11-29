@@ -2042,6 +2042,11 @@ textarea.form-control-sm {
   flex-shrink: 0;
 }
 
+.pur-cell-mode {
+  width: 175px;
+  flex-shrink: 0;
+}
+
 .pur-cell-toggle {
   margin-left: auto;
   display: flex;
@@ -2357,19 +2362,46 @@ textarea.form-control-sm {
   letter-spacing: 0.02em !important;
 }
 
-.pur-data-table .col-pur-sr     { width: 48px !important; text-align: center !important; }
-.pur-data-table .col-pur-name   { width: 22% !important; text-align: left !important; }
-.pur-data-table .col-pur-pqty   { width: 7.2% !important; text-align: center !important; }
-.pur-data-table .col-pur-uqty   { width: 7.2% !important; text-align: center !important; }
-.pur-data-table .col-pur-bonus  { width: 7.2% !important; text-align: center !important; }
-.pur-data-table .col-pur-tprice { width: 7.8% !important; text-align: right !important; }
+.pur-data-table .col-pur-sr     { width: 44px !important; text-align: center !important; }
+.pur-data-table .col-pur-name   { width: 20% !important; text-align: left !important; }
+.pur-data-table .col-pur-pqty   { width: 6.8% !important; text-align: center !important; }
+.pur-data-table .col-pur-uqty   { width: 6.8% !important; text-align: center !important; }
+.pur-data-table .col-pur-bonus  { width: 6.2% !important; text-align: center !important; }
+.pur-data-table .col-pur-tprice { width: 8.5% !important; text-align: right !important; }
 .pur-data-table .col-pur-pro    { width: 5.5% !important; text-align: center !important; }
-.pur-data-table .col-pur-pprice { width: 7.8% !important; text-align: right !important; }
-.pur-data-table .col-pur-wprice { width: 7.8% !important; text-align: right !important; }
+.pur-data-table .col-pur-pprice { width: 8.5% !important; text-align: right !important; }
+.pur-data-table .col-pur-wprice { width: 8.5% !important; text-align: right !important; }
 .pur-data-table .col-pur-toffer { width: 7.2% !important; text-align: right !important; }
-.pur-data-table .col-pur-disc   { width: 6.5% !important; text-align: right !important; }
-.pur-data-table .col-pur-amount { width: 8.8% !important; text-align: right !important; }
-.pur-data-table .col-pur-action { width: 4% !important; text-align: center !important; }
+.pur-data-table .col-pur-disc   { width: 6.8% !important; text-align: right !important; }
+.pur-data-table .col-pur-amount { width: 9.2% !important; text-align: right !important; }
+.pur-data-table .col-pur-action { width: 50px !important; min-width: 50px !important; text-align: center !important; }
+
+.pur-inline-cell-input {
+  width: 100%;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #0f172a;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+.pur-inline-cell-input:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+.pur-inline-cell-input:focus {
+  background: #ffffff;
+  border-color: #0284c7;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.18);
+  cursor: text;
+}
 
 /* Dedicated Clean Centering for Purchase Empty State */
 #purchaseItemsEmptyState {
@@ -2550,8 +2582,26 @@ textarea.form-control-sm {
 }
 
 /* Purchase History Modal Table & Pagination */
+#modalPurchaseHistory .modal-card {
+  max-height: 88vh !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+#modalPurchaseHistory .modal-body {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  padding: 16px 20px !important;
+}
+
 #modalPurchaseHistory .pur-history-table-container {
-  max-height: 420px !important;
+  flex: 1 1 auto !important;
+  max-height: none !important;
+  min-height: 180px !important;
   overflow-y: auto !important;
   overflow-x: auto !important;
   background-color: #ffffff;
@@ -2575,7 +2625,7 @@ textarea.form-control-sm {
   border: 1px solid #e2e8f0;
   border-top: none;
   border-radius: 0 0 8px 8px;
-  flex-shrink: 0;
+  flex-shrink: 0 !important;
   box-sizing: border-box;
   width: 100%;
 }

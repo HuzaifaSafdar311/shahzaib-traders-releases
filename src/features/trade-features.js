@@ -319,7 +319,13 @@
   }
 
   function printEstimate() {
-    window.print();
+    const card = document.querySelector('#modalEstimate .modal-card');
+    const content = card ? card.innerHTML : '';
+    if (typeof window.printIsolatedHtml === 'function' && content) {
+      window.printIsolatedHtml(content, { template: 'a4', title: 'Estimate Quotation' });
+    } else {
+      window.print();
+    }
   }
 
   function convertEstimateToSale() {
@@ -370,7 +376,17 @@
     if (btnSave) btnSave.onclick = saveClosingRecord;
 
     const btnPrint = document.getElementById('btnPrintClosing');
-    if (btnPrint) btnPrint.onclick = () => window.print();
+    if (btnPrint) {
+      btnPrint.onclick = () => {
+        const body = document.querySelector('#modalCashClosing .modal-body') || document.getElementById('modalCashClosing');
+        const content = body ? body.innerHTML : '';
+        if (typeof window.printIsolatedHtml === 'function' && content) {
+          window.printIsolatedHtml(content, { template: 'thermal', paperWidth: '80mm', title: 'Day-End Closing' });
+        } else {
+          window.print();
+        }
+      };
+    }
 
     const inputCounted = document.getElementById('closingCountedCash');
     const inputManager = document.getElementById('closingHandoverManager');

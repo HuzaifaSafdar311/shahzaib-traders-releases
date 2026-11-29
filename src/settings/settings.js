@@ -529,38 +529,15 @@ window.SettingsModule = (function () {
         showToast(`Sending test ${isA4 ? 'A4 Invoice' : 'Thermal Slip'} to printer...`, 'info');
         const contentHtml = el.previewViewport ? el.previewViewport.innerHTML : '';
         if (contentHtml) {
-          let iframe = document.getElementById('settingsTestPrintFrame');
-          if (!iframe) {
-            iframe = document.createElement('iframe');
-            iframe.id = 'settingsTestPrintFrame';
-            iframe.style.position = 'fixed';
-            iframe.style.right = '0';
-            iframe.style.bottom = '0';
-            iframe.style.width = '0';
-            iframe.style.height = '0';
-            iframe.style.border = '0';
-            iframe.style.opacity = '0';
-            iframe.style.pointerEvents = 'none';
-            document.body.appendChild(iframe);
+          if (typeof window.printIsolatedHtml === 'function') {
+            window.printIsolatedHtml(contentHtml, {
+              template: isA4 ? 'a4' : 'thermal',
+              paperWidth: (el.paperWidthSelect && el.paperWidthSelect.value) || '80mm',
+              title: 'Settings Test Print'
+            });
+          } else {
+            window.print();
           }
-          const doc = iframe.contentWindow.document;
-          doc.open();
-          const pageStyle = isA4
-            ? `@page { size: A4 portrait; margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } .invoice-container.invoice-a4 { transform: none !important; margin: 0 auto !important; box-shadow: none !important; }`
-            : `@page { size: auto; margin: 0mm; } html, body { margin: 0; padding: 0; width: 100%; background: #fff; } .sale-doc-thermal { width: 72mm !important; margin: 0 auto !important; box-shadow: none !important; page-break-after: avoid !important; }`;
-          
-          doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">${document.baseURI ? `<base href="${document.baseURI}">` : ''}<link rel="stylesheet" href="shared/styles.css"><link rel="stylesheet" href="sales/sales.css"><style>${pageStyle}</style></head><body>${contentHtml}</body></html>`);
-          doc.close();
-          setTimeout(() => {
-            try {
-              iframe.contentWindow.focus();
-              iframe.contentWindow.print();
-            } catch (err) {
-              window.print();
-            }
-          }, 80);
-        } else {
-          window.print();
         }
       });
     }

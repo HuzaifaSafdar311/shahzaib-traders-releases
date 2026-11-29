@@ -2,7 +2,12 @@
   "1": "general-info.js",
   "4": "sales.js",
   "7": "general-info-db.js",
-  "15": "resetVoucher",
+  "13": "resetVoucher",
+  "15": "bindEvents",
+  "17": "updateVoucherTotals",
   "20": "initReturnModule",
-  "23": "addCurrentItem"
+  "23": "initPosCatalog",
+  "24": "renderReturnItemsTable",
+  "28": "showAlert",
+  "34": "upload_and_publish.js"
 }

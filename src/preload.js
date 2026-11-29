@@ -93,7 +93,8 @@ contextBridge.exposeInMainWorld('salesReturnAPI', {
   getReturn: (id) => ipcRenderer.invoke('get-sale-return', id),
   getNextReturnNo: () => ipcRenderer.invoke('get-next-sale-return-no'),
   saveReturn: (returnData, items) => ipcRenderer.invoke('save-sale-return', returnData, items),
-  deleteReturn: (id) => ipcRenderer.invoke('delete-sale-return', id)
+  deleteReturn: (id) => ipcRenderer.invoke('delete-sale-return', id),
+  checkDuplicate: (params) => ipcRenderer.invoke('check-duplicate', params)
 });
 
 // Dedicated Accounts API Bridge (Cash Receipts, Cash Payments, Party Ledgers)

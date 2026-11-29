@@ -91,6 +91,7 @@ const inv = {
   purContactPerson: document.getElementById('purContactPerson'),
   purDueDate: document.getElementById('purDueDate'),
   purPaymentStatus: document.getElementById('purPaymentStatus'),
+  purPaymentType: document.getElementById('purPaymentType'),
 
   // Line item entry
   pieCode: document.getElementById('pieCode'),
@@ -973,7 +974,7 @@ function renderModalPurchaseItems() {
 }
 
 function updateLineNetPreview() {
-  const code = inv.pieCode?.value.trim();
+  const code = inv.pieCode?.value?.trim() || '';
   const searchTitle = (inv.pieProductSearchInput?.value || '').trim().toLowerCase();
   let prod = (window.appData?.products || []).find(p => String(p.code).trim() === code);
   if (!prod && searchTitle) {
@@ -981,17 +982,13 @@ function updateLineNetPreview() {
   }
 
   const packSize = Number(prod?.packSize) || 1;
-  let pQty = Number(inv.piePackQty?.value) || 0;
-  let uQty = Number(inv.pieUnitQty?.value) || 0;
-  if (packSize <= 1) {
-    if (uQty > 0) pQty = 0;
-    else if (pQty > 0) uQty = 0;
-  }
-  const tp = Number(inv.pieTradePrice?.value) || Number(prod.effectiveCost || prod.purchasePrice || prod.tradePrice || 0);
+  const pQty = Number(inv.piePackQty?.value) || 0;
+  const uQty = Number(inv.pieUnitQty?.value) || 0;
+  const tp = Number(inv.pieTradePrice?.value) || Number(prod?.effectiveCost || prod?.purchasePrice || prod?.tradePrice || 0);
   const tradeOffer = Number(inv.pieTradeOffer?.value) || 0;
   const discPercent = Number(inv.pieDiscPercent?.value) || 0;
 
-  const totalUnits = (pQty * packSize) + uQty;
+  const totalUnits = packSize <= 1 ? (pQty > 0 ? pQty : uQty) : ((pQty * packSize) + uQty);
   let rawAmount = totalUnits * tp;
   if (tradeOffer > 0) rawAmount -= tradeOffer;
   if (discPercent > 0) rawAmount -= (rawAmount * (discPercent / 100));
@@ -1060,7 +1057,7 @@ function renderVoucherDropdown(filterQuery = '') {
   if (searchInput && document.activeElement !== searchInput) {
     const curPur = list.find(p => p.voucherNo === activeVNo);
     if (curPur) {
-      searchInput.value = curPur.partyTitle || 'Supplier';
+      searchInput.value = `#${curPur.voucherNo} - ${curPur.partyTitle || 'Supplier'}`;
     } else if (!activeVNo) {
       searchInput.value = '';
     }
@@ -1069,7 +1066,7 @@ function renderVoucherDropdown(filterQuery = '') {
   if (!menu) return;
 
   const q = (filterQuery || '').trim().toLowerCase();
-  const matching = q ? list.filter(p => (p.partyTitle || '').toLowerCase().includes(q)) : list;
+  const matching = q ? list.filter(p => (p.partyTitle || '').toLowerCase().includes(q) || String(p.voucherNo || '').toLowerCase().includes(q) || `#${p.voucherNo || ''}`.toLowerCase().includes(q)) : list;
 
   if (matching.length === 0) {
     menu.innerHTML = '<div class="pur-voucher-dropdown-empty">No vouchers found</div>';
@@ -1079,7 +1076,9 @@ function renderVoucherDropdown(filterQuery = '') {
   menu.innerHTML = matching.map(p => {
     const isSel = p.voucherNo === activeVNo ? ' active' : '';
     const name = window.escapeHtml(p.partyTitle || 'Supplier');
-    return `<div class="pur-voucher-dropdown-item${isSel}" data-voucher="${p.voucherNo}">${name}</div>`;
+    const vNo = p.voucherNo ? `#${window.escapeHtml(p.voucherNo)}` : '';
+    const dateStr = p.entryDate ? ` • ${window.escapeHtml(p.entryDate)}` : '';
+    return `<div class="pur-voucher-dropdown-item${isSel}" data-voucher="${p.voucherNo}"><strong style="color: #0284c7; margin-right: 6px;">${vNo}</strong>${name}<span style="color: #94a3b8; font-size: 11px; margin-left: 6px;">${dateStr}</span></div>`;
   }).join('');
 
   menu.querySelectorAll('.pur-voucher-dropdown-item').forEach(item => {
@@ -1090,7 +1089,7 @@ function renderVoucherDropdown(filterQuery = '') {
         selectAndLoadPurchase(vNo);
         if (searchInput) {
           const matched = list.find(p => p.voucherNo === vNo);
-          searchInput.value = matched?.partyTitle || item.textContent;
+          searchInput.value = matched ? `#${matched.voucherNo} - ${matched.partyTitle || 'Supplier'}` : item.textContent;
         }
         menu.classList.add('hidden');
       }
@@ -1253,9 +1252,14 @@ function renderPurchaseHistoryTable(resetPage = false) {
       <td style="text-align: center;" class="font-num">${itemsCount}</td>
       <td style="text-align: right;" class="font-num font-bold text-success">Rs. ${Number(pur.grandTotal || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
       <td style="text-align: center;">
-        <button type="button" class="btn btn-xs btn-primary" onclick="window.selectAndLoadPurchase('${pur.voucherNo}')">
-          View Bill
-        </button>
+        <div style="display: inline-flex; align-items: center; justify-content: center; gap: 4px;">
+          <button type="button" class="btn btn-xs btn-primary" onclick="window.selectAndLoadPurchase('${pur.voucherNo}')" style="padding: 2px 8px; font-size: 11px;">
+            View Bill
+          </button>
+          <button type="button" class="btn btn-xs btn-outline-danger" onclick="window.confirmDeletePurchaseVoucher('${pur.voucherNo}')" title="Delete Voucher" style="padding: 2px 6px; font-size: 11px; color: #dc2626; border: 1px solid #fecaca; background: #fef2f2; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 24px;">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+          </button>
+        </div>
       </td>
     `;
     inv.purchaseHistoryTableBody.appendChild(tr);
@@ -1348,15 +1352,31 @@ let currentPurLinePricingMode = 'direct';
 let currentPurLineDiscType = 'percent';
 let purLastEditedField = 'discount'; // 'list', 'discount', or 'netCost'
 
-function setPurLinePricingMode(_mode) {
-  currentPurLinePricingMode = 'direct';
+function setPurLinePricingMode(mode) {
+  currentPurLinePricingMode = (mode === 'list_discount') ? 'list_discount' : 'direct';
   const directCells = document.getElementById('pieDirectRateCells');
   const listCells = document.getElementById('pieListDiscCells');
   const badge = document.getElementById('purListDiscFormulaBadge');
-  if (directCells) directCells.style.display = 'contents';
-  if (listCells) listCells.style.display = 'none';
-  if (badge) badge.style.display = 'none';
+  const btnDirect = document.getElementById('btnPurModeDirect');
+  const btnList = document.getElementById('btnPurModeList');
+
+  if (currentPurLinePricingMode === 'list_discount') {
+    if (directCells) directCells.style.display = 'none';
+    if (listCells) listCells.style.display = 'contents';
+    if (badge) badge.style.display = 'inline-block';
+    if (btnDirect) btnDirect.classList.remove('active');
+    if (btnList) btnList.classList.add('active');
+    recalculatePurLineListMath();
+  } else {
+    if (directCells) directCells.style.display = 'contents';
+    if (listCells) listCells.style.display = 'none';
+    if (badge) badge.style.display = 'none';
+    if (btnDirect) btnDirect.classList.add('active');
+    if (btnList) btnList.classList.remove('active');
+    updateLineNetPreview();
+  }
 }
+window.setPurLinePricingMode = setPurLinePricingMode;
 
 function recalculatePurLineListMath(source) {
   if (source) purLastEditedField = source;
@@ -1517,7 +1537,16 @@ function selectProductForPurchase(prod) {
     if (inv.pieUnitQty) inv.pieUnitQty.value = 0;
   }
 
-  setPurLinePricingMode('direct');
+  if (prod.purchasePricingMode === 'list_discount' || Number(prod.purchaseDiscountPercent || prod.companyDiscountPercent) > 0) {
+    setPurLinePricingMode('list_discount');
+    const listInp = document.getElementById('pieListPrice');
+    const discInp = document.getElementById('pieListDiscVal');
+    if (listInp) listInp.value = Number(prod.listPrice || prod.retailPrice || 0).toFixed(2);
+    if (discInp) discInp.value = Number(prod.purchaseDiscountPercent || prod.companyDiscountPercent || 0).toFixed(2);
+    recalculatePurLineListMath('list');
+  } else {
+    setPurLinePricingMode('direct');
+  }
   if (inv.pieTradePrice) inv.pieTradePrice.value = Number(prod.effectiveCost || prod.purchasePrice || prod.tradePrice || 0).toFixed(2);
 
   const pieWholesale = document.getElementById('pieWholesalePrice');
@@ -1905,21 +1934,67 @@ function renderPurchaseLineItems(targetPage = false) {
             <button type="button" class="btn-xs" onclick="window.openChangeSubstancePriceModal(${actualIdx})" title="Change price of this substance" style="padding: 1px 6px; font-size: 0.7rem; border-radius: 4px; border: 1px solid #93c5fd; background: #eff6ff; color: #1d4ed8; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">Price</button>
           </div>
         </td>
-        <td class="col-pur-pqty font-num" style="text-align: center; vertical-align: middle;">${item.packQty}</td>
-        <td class="col-pur-uqty font-num" style="text-align: center; vertical-align: middle;">${item.unitQty}</td>
-        <td class="col-pur-bonus font-num" style="text-align: center; vertical-align: middle;">${item.bonus || 0}</td>
-        <td class="col-pur-tprice font-num" onclick="window.openChangeSubstancePriceModal(${actualIdx})" style="cursor: pointer; text-decoration: underline dotted #94a3b8; text-align: right; vertical-align: middle;" title="Click to change rate">
-          ${Number(item.effectiveCost !== undefined && item.effectiveCost !== null ? item.effectiveCost : (item.netCost || item.tradePrice)).toFixed(2)}
-          ${(item.pricingMode === 'list_discount' || (item.companyDiscountPercent > 0)) ? `<div style="font-size: 10px; color: #7c3aed; font-weight: 700;">List ${Number(item.listPrice || item.retailPrice || item.purchasePrice || 0).toFixed(0)} -${Number(item.companyDiscountPercent || item.discountValue || 0)}% = Cost ${Number(item.effectiveCost !== undefined ? item.effectiveCost : (item.netCost || item.tradePrice)).toFixed(2)}</div>` : ''}
+        <td class="col-pur-pqty font-num" style="text-align: center; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-center" min="0" value="${item.packQty}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'packQty', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit pack quantity">
         </td>
-        <td class="col-pur-pro font-num text-success" onclick="window.openChangeSubstancePriceModal(${actualIdx})" style="cursor: pointer; text-decoration: underline dotted #94a3b8; text-align: center; vertical-align: middle;" title="Click to change profit margin">${item.profitMargin}%</td>
-        <td class="col-pur-pprice font-num" onclick="window.openChangeSubstancePriceModal(${actualIdx})" style="cursor: pointer; text-decoration: underline dotted #94a3b8; text-align: right; vertical-align: middle;" title="Click to change retail price">${Number(item.retailPrice).toFixed(2)}</td>
-        <td class="col-pur-wprice font-num" onclick="window.openChangeSubstancePriceModal(${actualIdx})" style="cursor: pointer; text-decoration: underline dotted #94a3b8; text-align: right; vertical-align: middle;" title="Click to change wholesale price">${Number(item.wholesalePrice).toFixed(2)}</td>
-        <td class="col-pur-toffer font-num" style="text-align: right; vertical-align: middle;">${Number(item.tradeOffer).toFixed(2)}</td>
-        <td class="col-pur-disc font-num" style="text-align: right; vertical-align: middle;">${item.discountPercent}%</td>
+        <td class="col-pur-uqty font-num" style="text-align: center; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-center" min="0" value="${item.unitQty}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'unitQty', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit unit quantity">
+        </td>
+        <td class="col-pur-bonus font-num" style="text-align: center; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-center" min="0" value="${item.bonus || 0}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'bonus', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit bonus quantity">
+        </td>
+        <td class="col-pur-tprice font-num" style="text-align: right; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-right" min="0" step="0.01" 
+            value="${Number(item.effectiveCost !== undefined && item.effectiveCost !== null ? item.effectiveCost : (item.netCost || item.tradePrice || 0)).toFixed(2)}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'tradePrice', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit cost rate">
+        </td>
+        <td class="col-pur-pro font-num text-success" onclick="window.openChangeSubstancePriceModal(${actualIdx})" style="cursor: pointer; text-decoration: underline dotted #94a3b8; text-align: center; vertical-align: middle;" title="Click to view/change profit margin">${item.profitMargin}%</td>
+        <td class="col-pur-pprice font-num" style="text-align: right; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-right" min="0" step="0.01" 
+            value="${Number(item.retailPrice || 0).toFixed(2)}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'retailPrice', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit retail price">
+        </td>
+        <td class="col-pur-wprice font-num" style="text-align: right; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-right" min="0" step="0.01" 
+            value="${Number(item.wholesalePrice || 0).toFixed(2)}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'wholesalePrice', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit wholesale price">
+        </td>
+        <td class="col-pur-toffer font-num" style="text-align: right; vertical-align: middle; padding: 2px;">
+          <input type="number" class="pur-inline-cell-input text-right" min="0" step="0.01" 
+            value="${Number(item.tradeOffer || 0).toFixed(2)}" 
+            onchange="window.updatePurchaseLineField(${actualIdx}, 'tradeOffer', this.value)" 
+            onfocus="this.select()" 
+            title="Click to edit trade offer (Rs)">
+        </td>
+        <td class="col-pur-disc font-num" style="text-align: right; vertical-align: middle; padding: 2px;">
+          <div style="position: relative; display: flex; align-items: center; justify-content: flex-end;">
+            <input type="number" class="pur-inline-cell-input text-right" min="0" max="100" step="0.1" 
+              value="${Number(item.discountPercent || 0)}" 
+              onchange="window.updatePurchaseLineField(${actualIdx}, 'discountPercent', this.value)" 
+              onfocus="this.select()" 
+              style="padding-right: 14px;" 
+              title="Click to edit discount percentage">
+            <span style="position: absolute; right: 4px; font-size: 10px; font-weight: 700; color: #94a3b8; pointer-events: none;">%</span>
+          </div>
+        </td>
         <td class="col-pur-amount font-num font-bold text-accent" style="text-align: right; vertical-align: middle;">${Number(item.netAmount).toFixed(2)}</td>
         <td class="col-pur-action" style="text-align: center; vertical-align: middle;">
-          <button type="button" class="btn-icon-danger" onclick="window.removePurchaseLineItem(${actualIdx})" title="Remove selected product" style="width: 28px; height: 28px; border-radius: 6px; border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; transition: all 0.15s ease;" onmouseover="this.style.background='#fee2e2'; this.style.borderColor='#f87171'" onmouseout="this.style.background='#fef2f2'; this.style.borderColor='#fecaca'">
+          <button type="button" class="btn-icon-danger" onclick="window.removePurchaseLineItem(${actualIdx})" title="Remove item from bill" style="width: 28px; height: 28px; border-radius: 6px; border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; transition: all 0.15s ease;" onmouseover="this.style.background='#fee2e2'; this.style.borderColor='#f87171'" onmouseout="this.style.background='#fef2f2'; this.style.borderColor='#fecaca'">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
               <polyline points="3 6 5 6 21 6"></polyline>
               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -1974,6 +2049,131 @@ function renderPurchaseLineItems(targetPage = false) {
     }
   }
 }
+
+function editPurchaseLineItem(index) {
+  if (index < 0 || index >= currentPurchaseItems.length) return;
+  const item = currentPurchaseItems[index];
+
+  // Remove the line so it can be re-entered with modified values
+  currentPurchaseItems.splice(index, 1);
+  currentPurchaseItems.forEach((it, i) => { it.srNo = i + 1; });
+
+  // Populate drawer inputs with item values
+  if (inv.pieCode) inv.pieCode.value = item.productCode || '';
+  if (inv.pieProductSearchInput) inv.pieProductSearchInput.value = item.productTitle || '';
+  if (inv.piePackQty) inv.piePackQty.value = item.packQty || 0;
+  if (inv.pieUnitQty) inv.pieUnitQty.value = item.unitQty || 0;
+  if (inv.pieBonus) inv.pieBonus.value = item.bonus || 0;
+  if (inv.pieTradePrice) inv.pieTradePrice.value = Number(item.tradePrice || item.effectiveCost || item.netCost || 0).toFixed(2);
+  const wpEl = document.getElementById('pieWholesalePrice');
+  if (wpEl) wpEl.value = Number(item.wholesalePrice || 0).toFixed(2);
+  const rpEl = document.getElementById('pieRetailPrice');
+  if (rpEl) rpEl.value = Number(item.retailPrice || 0).toFixed(2);
+  if (inv.pieTradeOffer) inv.pieTradeOffer.value = Number(item.tradeOffer || 0).toFixed(2);
+  if (inv.pieDiscPercent) inv.pieDiscPercent.value = Number(item.discountPercent || 0).toFixed(1);
+
+  // Link selected product object
+  const prod = (window.appData?.products || []).find(p => p.id === item.productId || String(p.code).trim() === String(item.productCode).trim());
+  selectedPurchaseProduct = prod || null;
+
+  // Update stock badge
+  const stockBadge = document.getElementById('pieAvailableStockBadge');
+  const stockVal = document.getElementById('pieAvailableStockVal');
+  if (stockBadge && stockVal && prod) {
+    stockVal.textContent = String(prod.stockQty || 0) + ' ' + (prod.unitName || 'Pcs');
+    stockBadge.style.display = 'inline-flex';
+  }
+
+  // Open drawer if collapsed
+  if (typeof window.togglePurchaseItemDrawer === 'function') {
+    window.togglePurchaseItemDrawer(true);
+  }
+
+  // Re-render table and calculations
+  renderPurchaseLineItems(false);
+  updateModalPurchaseCount();
+  calculatePurchaseBill();
+  updateLineNetPreview();
+
+  // Focus pack qty or unit qty
+  if (inv.piePackQty) {
+    inv.piePackQty.focus();
+    inv.piePackQty.select();
+  }
+
+  if (window.showToast) {
+    window.showToast(`Editing "${item.productTitle}" in drawer.`, 'info');
+  }
+}
+window.editPurchaseLineItem = editPurchaseLineItem;
+
+function updatePurchaseLineField(index, field, value) {
+  if (index < 0 || index >= currentPurchaseItems.length) return;
+  const item = currentPurchaseItems[index];
+  const numVal = Math.max(0, Number(value) || 0);
+
+  if (field === 'packQty') {
+    item.packQty = numVal;
+  } else if (field === 'unitQty') {
+    item.unitQty = numVal;
+  } else if (field === 'bonus') {
+    item.bonus = numVal;
+  } else if (field === 'tradePrice') {
+    item.tradePrice = numVal;
+    item.effectiveCost = numVal;
+    item.netCost = numVal;
+    const rp = Number(item.retailPrice) || 0;
+    item.profitMargin = numVal > 0 ? (((rp - numVal) / numVal) * 100).toFixed(1) : '0';
+  } else if (field === 'retailPrice') {
+    item.retailPrice = numVal;
+    const tp = Number(item.effectiveCost !== undefined && item.effectiveCost !== null ? item.effectiveCost : (item.netCost || item.tradePrice || 0));
+    item.profitMargin = tp > 0 ? (((numVal - tp) / tp) * 100).toFixed(1) : '0';
+  } else if (field === 'wholesalePrice') {
+    item.wholesalePrice = numVal;
+  } else if (field === 'tradeOffer') {
+    item.tradeOffer = numVal;
+  } else if (field === 'discountPercent') {
+    item.discountPercent = Math.min(100, numVal);
+  }
+
+  // Recalculate row units and net amount
+  const packSize = Number(item.packSize) || 1;
+  const totalUnits = ((Number(item.packQty) || 0) * packSize) + (Number(item.unitQty) || 0);
+  item.totalQty = totalUnits;
+
+  const cost = Number(item.effectiveCost !== undefined && item.effectiveCost !== null ? item.effectiveCost : (item.netCost || item.tradePrice || 0));
+  let rawAmount = totalUnits * cost;
+  if (item.tradeOffer > 0) rawAmount -= item.tradeOffer;
+  if (item.discountPercent > 0) rawAmount -= (rawAmount * (item.discountPercent / 100));
+  item.netAmount = Math.max(0, rawAmount).toFixed(2);
+
+  // Sync catalog if requested
+  const syncCatalog = document.getElementById('pieSyncCatalogPrices')?.checked;
+  if (syncCatalog && item.productId && (field === 'tradePrice' || field === 'retailPrice' || field === 'wholesalePrice')) {
+    try {
+      if (window.api?.updateProductPrices) {
+        window.api.updateProductPrices(item.productId, {
+          purchasePrice: item.tradePrice,
+          retailPrice: item.retailPrice,
+          wholesalePrice: item.wholesalePrice
+        });
+      }
+      const prod = (window.appData?.products || []).find(p => p.id === item.productId || String(p.code) === String(item.productCode));
+      if (prod) {
+        if (field === 'tradePrice') prod.purchasePrice = item.tradePrice;
+        if (field === 'retailPrice') prod.retailPrice = item.retailPrice;
+        if (field === 'wholesalePrice') prod.wholesalePrice = item.wholesalePrice;
+        prod.profitMargin = Number(item.profitMargin || 0);
+      }
+    } catch (_) {}
+  }
+
+  renderPurchaseLineItems(false);
+  updateModalPurchaseCount();
+  calculatePurchaseBill();
+  autoSaveCurrentPurchase();
+}
+window.updatePurchaseLineField = updatePurchaseLineField;
 
 function removePurchaseLineItem(index) {
   currentPurchaseItems.splice(index, 1);
@@ -2298,7 +2498,10 @@ if (inv.purDiscount) {
 });
 
 // Save Purchase Voucher
+let isSavingPurchaseVoucher = false;
 async function savePurchaseVoucher() {
+  if (isSavingPurchaseVoucher) return false;
+
   if (!inv.purPartySelect || !inv.purPartySelect.value) {
     showAlert('Please Select the Party Title!');
     inv.purPartySelect?.focus();
@@ -2310,6 +2513,7 @@ async function savePurchaseVoucher() {
     return false;
   }
 
+  isSavingPurchaseVoucher = true;
   const saveButtons = [inv.btnPurSave, inv.btnSavePurchaseModal].filter(Boolean);
   const disableSaveButtons = () => saveButtons.forEach(b => { b.disabled = true; });
   const enableSaveButtons = () => saveButtons.forEach(b => { b.disabled = false; });
@@ -2337,6 +2541,7 @@ async function savePurchaseVoucher() {
     contactPerson: inv.purContactPerson?.value.trim() || '',
     dueDate: inv.purDueDate?.value || '',
     paymentStatus: inv.purPaymentStatus?.value || 'Pending',
+    paymentType: inv.purPaymentType?.value === 'Cash' ? 'Cash' : 'Credit',
     totalAmount: lineSum,
     discount,
     freightDisc,
@@ -2381,6 +2586,7 @@ async function savePurchaseVoucher() {
         });
 
         if (!proceed) {
+          isSavingPurchaseVoucher = false;
           enableSaveButtons();
           return false;
         }
@@ -2413,6 +2619,7 @@ async function savePurchaseVoucher() {
     showAlert('Error saving purchase voucher: ' + err.message, 'Error');
     return false;
   } finally {
+    isSavingPurchaseVoucher = false;
     enableSaveButtons();
   }
 }
@@ -2429,6 +2636,7 @@ async function resetPurchaseForm() {
   if (inv.purPartySelect) inv.purPartySelect.value = '';
   if (inv.purContactPerson) inv.purContactPerson.value = '';
   if (inv.purPaymentStatus) inv.purPaymentStatus.value = 'Pending';
+  if (inv.purPaymentType) inv.purPaymentType.value = 'Credit';
   if (inv.purDescription) inv.purDescription.value = '';
   if (inv.pieProductSearchInput) inv.pieProductSearchInput.value = '';
   if (inv.pieCode) inv.pieCode.value = '';
@@ -2449,7 +2657,7 @@ async function resetPurchaseForm() {
 function loadPurchaseRecord(pur) {
   if (!pur) return;
   const sInput = document.getElementById('purVoucherSearchInput');
-  if (sInput) sInput.value = pur.partyTitle || '';
+  if (sInput) sInput.value = `#${pur.voucherNo} - ${pur.partyTitle || 'Supplier'}`;
   if (inv.purVoucherNo) inv.purVoucherNo.value = pur.voucherNo;
   if (inv.purManualNo) inv.purManualNo.value = pur.manualNo || '';
   if (inv.purEntryDate) inv.purEntryDate.value = pur.entryDate || '';
@@ -2459,6 +2667,7 @@ function loadPurchaseRecord(pur) {
   if (inv.purStoreTitle) inv.purStoreTitle.value = pur.storeTitle || 'Store';
   if (inv.purDueDate) inv.purDueDate.value = pur.dueDate || '';
   if (inv.purPaymentStatus) inv.purPaymentStatus.value = pur.paymentStatus || 'Pending';
+  if (inv.purPaymentType) inv.purPaymentType.value = (String(pur.paymentType || 'Credit').toLowerCase() === 'cash' ? 'Cash' : 'Credit');
   if (inv.purFreightDisc) inv.purFreightDisc.value = Number(pur.freightDisc || 0).toFixed(2);
   if (inv.purFreightExpn) inv.purFreightExpn.value = Number(pur.freightExpn || 0).toFixed(2);
   if (inv.purSalesTax) inv.purSalesTax.value = Number(pur.salesTax || 0).toFixed(2);
@@ -2583,6 +2792,12 @@ function renderPurchaseA4Bill(data, items, cfg = {}) {
               <tr>
                 <td class="a4-meta-lbl">MANUAL / BILTY #:</td>
                 <td class="a4-meta-val">${window.escapeHtml(manualNo)}</td>
+              </tr>
+              <tr>
+                <td class="a4-meta-lbl">PAYMENT MODE:</td>
+                <td class="a4-meta-val">
+                  <span style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; background: ${String(data.paymentType || 'Credit').toLowerCase() === 'cash' ? '#dcfce7; color: #15803d;' : '#eff6ff; color: #1d4ed8;'}">${String(data.paymentType || 'Credit').toLowerCase() === 'cash' ? 'Cash' : 'Credit'}</span>
+                </td>
               </tr>
               <tr>
                 <td class="a4-meta-lbl">PAYMENT STATUS:</td>
@@ -2774,6 +2989,7 @@ if (inv.btnPurPrint) {
         contactPerson: inv.purContactPerson?.value.trim() || '',
         dueDate: inv.purDueDate?.value || '',
         paymentStatus: inv.purPaymentStatus?.value || 'Pending',
+        paymentType: inv.purPaymentType?.value === 'Cash' ? 'Cash' : 'Credit',
         totalAmount: lineSum,
         discount,
         freightDisc,
@@ -2788,26 +3004,50 @@ if (inv.btnPurPrint) {
     }
   });
 }
+function confirmDeletePurchaseVoucher(vNo) {
+  if (!vNo) return;
+  const p = (window.appData?.purchases || []).find(it => String(it.voucherNo) === String(vNo));
+  const party = p?.partyTitle || 'Supplier';
+  window.openConfirmModal({
+    title: 'Delete Purchase Voucher',
+    message: `Are you sure you want to delete Purchase Voucher #${vNo} (${party})? This will permanently remove the voucher and reverse received quantities from inventory stock.`,
+    confirmText: 'Delete Voucher',
+    confirmClass: 'btn-danger',
+    onConfirm: async () => {
+      try {
+        if (window.api?.deletePurchase) await window.api.deletePurchase(vNo);
+        await window.reloadFromDatabase();
+        if (window.ReportsModule && window.ReportsModule.reloadMasterData) {
+          window.ReportsModule.reloadMasterData().catch(() => { });
+        }
+        applyPurchaseDateFilter();
+        if (inv.purVoucherNo?.value === vNo) {
+          resetPurchaseForm();
+        }
+        if (typeof renderPurchaseHistoryTable === 'function') {
+          renderPurchaseHistoryTable(true);
+        }
+        if (window.showToast) window.showToast(`Purchase Voucher #${vNo} deleted and stock updated.`, 'success');
+        else showAlert(`Purchase Voucher #${vNo} deleted successfully.`);
+      } catch (e) {
+        showAlert('Error deleting voucher: ' + e.message);
+      }
+    }
+  });
+}
+window.confirmDeletePurchaseVoucher = confirmDeletePurchaseVoucher;
+
 if (inv.btnPurDelete) {
   inv.btnPurDelete.addEventListener('click', () => {
     const vNo = inv.purVoucherNo?.value;
     if (!vNo) return;
-    window.openConfirmModal({
-      title: 'Delete Purchase Voucher',
-      message: `Are you sure you want to delete Purchase Voucher #${vNo}?`,
-      onConfirm: async () => {
-        try {
-          if (window.api?.deletePurchase) await window.api.deletePurchase(vNo);
-          await window.reloadFromDatabase();
-          if (window.ReportsModule && window.ReportsModule.reloadMasterData) {
-            window.ReportsModule.reloadMasterData().catch(() => { });
-          }
-          resetPurchaseForm();
-        } catch (e) {
-          showAlert('Error deleting voucher: ' + e.message);
-        }
-      }
-    });
+    const exists = (window.appData?.purchases || []).some(it => String(it.voucherNo) === String(vNo));
+    if (!exists) {
+      if (window.showToast) window.showToast(`Voucher #${vNo} is not saved yet. Use New Voucher to clear.`, 'info');
+      else showAlert(`Voucher #${vNo} is not saved in database yet.`);
+      return;
+    }
+    confirmDeletePurchaseVoucher(vNo);
   });
 }
 
@@ -2834,31 +3074,6 @@ if (inv.btnSavePurchaseModal) {
   }
 });
 
-if (inv.pieUnitQty) {
-  inv.pieUnitQty.addEventListener('input', () => {
-    const prod = (window.appData?.products || []).find(p => p.code === inv.pieCode?.value);
-    const packSize = Number(prod?.packSize) || 1;
-    if (packSize <= 1 && Number(inv.pieUnitQty.value) > 0) {
-      if (inv.piePackQty && Number(inv.piePackQty.value) > 0) {
-        inv.piePackQty.value = 0;
-      }
-    }
-    updateLineNetPreview();
-  });
-}
-
-if (inv.piePackQty) {
-  inv.piePackQty.addEventListener('input', () => {
-    const prod = (window.appData?.products || []).find(p => p.code === inv.pieCode?.value);
-    const packSize = Number(prod?.packSize) || 1;
-    if (packSize <= 1 && Number(inv.piePackQty.value) > 0) {
-      if (inv.pieUnitQty && Number(inv.pieUnitQty.value) > 0) {
-        inv.pieUnitQty.value = 0;
-      }
-    }
-    updateLineNetPreview();
-  });
-}
 
 // Bind Change Substance Price Modal Event Listeners
 const btnOpenChangePriceModal = document.getElementById('btnOpenChangePriceModal');
@@ -2910,6 +3125,8 @@ const btnPurClearDate = document.getElementById('btnPurClearDate');
 if (btnPurClearDate) {
   btnPurClearDate.addEventListener('click', () => {
     if (inv.purFilterDate) inv.purFilterDate.value = '';
+    const sInput = document.getElementById('purVoucherSearchInput');
+    if (sInput) sInput.value = '';
     applyPurchaseDateFilter();
   });
 }
@@ -3528,6 +3745,8 @@ async function resetProductInfoForm() {
 }
 
 async function saveProductRecord() {
+  if (inv.isSavingProduct) return;
+
   const title = inv.piTitleEng?.value.trim();
   if (!title) {
     showAlert('Please enter the Product Title!');
@@ -3606,6 +3825,67 @@ async function saveProductRecord() {
     inActive: inv.piInActive?.checked ? 1 : 0
   };
 
+  inv.isSavingProduct = true;
+  if (inv.btnPiSave) {
+    inv.btnPiSave.disabled = true;
+    inv.btnPiSave.textContent = 'Saving...';
+  }
+
+  // Pre-save duplicate check for code, barcode, or identical title
+  const checkDupFn = window.api?.checkDuplicate || window.electronAPI?.checkDuplicate;
+  if (checkDupFn) {
+    try {
+      const dupRes = await checkDupFn({
+        module: 'products',
+        id: prod.id,
+        code: prod.code,
+        barcode: prod.barcode,
+        titleEng: prod.titleEng
+      });
+      if (dupRes && dupRes.duplicate) {
+        const first = dupRes.matches[0];
+        if (first.code && prod.code && String(first.code).trim().toLowerCase() === String(prod.code).trim().toLowerCase()) {
+          showAlert(`Product Code [${prod.code}] is already in use by '${first.title}'!\nPlease assign a unique code.`, 'Duplicate Code');
+          inv.isSavingProduct = false;
+          if (inv.btnPiSave) { inv.btnPiSave.disabled = false; inv.btnPiSave.textContent = 'Save Product'; }
+          inv.piCode?.focus();
+          return;
+        }
+        if (first.barcode && prod.barcode && String(first.barcode).trim().toLowerCase() === String(prod.barcode).trim().toLowerCase()) {
+          showAlert(`Barcode [${prod.barcode}] is already assigned to '${first.title}'!\nEach product must have a unique barcode.`, 'Duplicate Barcode');
+          inv.isSavingProduct = false;
+          if (inv.btnPiSave) { inv.btnPiSave.disabled = false; inv.btnPiSave.textContent = 'Save Product'; }
+          inv.piBarcode?.focus();
+          return;
+        }
+        if (first.title && String(first.title).trim().toLowerCase() === String(prod.titleEng).trim().toLowerCase()) {
+          const proceed = await new Promise(resolve => {
+            if (window.openConfirmModal) {
+              window.openConfirmModal({
+                title: 'Duplicate Title Warning',
+                message: `A product with title '${first.title}' already exists (Code: ${first.code}). Do you still want to save another product with the identical title?`,
+                confirmText: 'Proceed Anyway',
+                cancelText: 'Cancel',
+                confirmClass: 'btn-warning',
+                onConfirm: () => resolve(true),
+                onCancel: () => resolve(false)
+              });
+            } else {
+              resolve(confirm(`A product with title '${first.title}' already exists (Code: ${first.code}). Do you still want to save another product with the identical title?`));
+            }
+          });
+          if (!proceed) {
+            inv.isSavingProduct = false;
+            if (inv.btnPiSave) { inv.btnPiSave.disabled = false; inv.btnPiSave.textContent = 'Save Product'; }
+            return;
+          }
+        }
+      }
+    } catch (dupErr) {
+      console.warn('Product duplicate check skipped on error:', dupErr);
+    }
+  }
+
   try {
     const res = window.api?.saveProduct ? await window.api.saveProduct(prod) : null;
     await window.reloadFromDatabase();
@@ -3619,6 +3899,12 @@ async function saveProductRecord() {
   } catch (err) {
     console.error('Save product error:', err);
     showAlert('Error saving product: ' + err.message, 'Error');
+  } finally {
+    inv.isSavingProduct = false;
+    if (inv.btnPiSave) {
+      inv.btnPiSave.disabled = false;
+      inv.btnPiSave.textContent = 'Save Product';
+    }
   }
 }
 

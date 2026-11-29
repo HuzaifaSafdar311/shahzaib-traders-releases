@@ -490,13 +490,15 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
   }
 
   for (const p of purchases) {
+    const isCash = String(p.paymentType || 'Credit').toLowerCase() === 'cash';
+    const amount = Number(p.grandTotal) || 0;
     entries.push({
       date: p.entryDate || (p.createdAt ? p.createdAt.slice(0, 10) : ''),
       voucherNo: p.voucherNo,
-      type: 'Purchase Bill',
-      description: `Purchase Inventory (${p.description || 'Stock Received'})`,
+      type: isCash ? 'Purchase Bill (Cash)' : 'Purchase Bill',
+      description: `Purchase Inventory (${isCash ? 'Cash' : 'Credit'}) - ${p.description || 'Stock Received'}${isCash ? ` (Cash: ${amount})` : ''}`,
       debit: 0,
-      credit: Number(p.grandTotal) || 0,
+      credit: isCash ? 0 : amount,
       createdAt: p.createdAt || ''
     });
   }

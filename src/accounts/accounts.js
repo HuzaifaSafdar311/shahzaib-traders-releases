@@ -1133,10 +1133,7 @@
       newBal = voucherType === 'CRV' ? (prevBal - net) : (prevBal + net);
     }
 
-    setPrintPageStyle('80mm auto');
-    dom.printArea.className = 'acc-print-container acc-print-thermal-80mm';
-
-    dom.printArea.innerHTML = `
+    const voucherHtml = `
       <div class="acc-thermal-slip">
         <div class="acc-thermal-header">
           <div class="acc-thermal-title">SHAHZAIB TRADERS</div>
@@ -1206,7 +1203,18 @@
       </div>
     `;
 
-    window.print();
+    if (dom.printArea) dom.printArea.innerHTML = '';
+
+    if (typeof window.printIsolatedHtml === 'function') {
+      window.printIsolatedHtml(voucherHtml, {
+        template: 'thermal',
+        paperWidth: '80mm',
+        title: `${voucherType}-${vNo}`
+      });
+    } else {
+      dom.printArea.innerHTML = voucherHtml;
+      window.print();
+    }
   }
 
   // ========================================================
@@ -1297,15 +1305,10 @@
     }).join('');
   }
 
-  // Helper to inject/update print page style tag
+  // Helper to safely clean up any legacy injected style tags
   function setPrintPageStyle(sizeRule) {
-    let styleEl = document.getElementById('accDynamicPrintStyle');
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = 'accDynamicPrintStyle';
-      document.head.appendChild(styleEl);
-    }
-    styleEl.textContent = `@page { size: ${sizeRule}; margin: ${sizeRule.includes('mm') ? '2.5mm' : '8mm'}; }`;
+    const styleEl = document.getElementById('accDynamicPrintStyle');
+    if (styleEl) styleEl.remove();
   }
 
   // Open Ledger Print Modal
@@ -1376,7 +1379,6 @@
     const isSupp = isSupplierParty(party);
 
     setPrintPageStyle('A4 portrait');
-    dom.printArea.className = 'acc-print-container acc-print-a4';
 
     const opBalFormatted = formatMoney(Math.abs(ledger.openingBalance));
     const opBalTag = ledger.openingBalance !== 0
@@ -1388,7 +1390,7 @@
       ? `${closeFormatted} ${ledger.closingBalance > 0 ? (isSupp ? '(Cr / Payable)' : '(Dr / Receivable)') : (isSupp ? '(Dr / Advance)' : '(Cr / Advance)')}`
       : 'Rs. 0.00';
 
-    dom.printArea.innerHTML = `
+    const a4Html = `
       <div style="font-family: Arial, sans-serif; color: #000; width: 100%;">
         <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px;">
           <h2 style="margin: 0; font-size: 20px; font-weight: bold; letter-spacing: 0.05em;">SHAHZAIB TRADERS</h2>
@@ -1479,7 +1481,13 @@
       </div>
     `;
 
-    window.print();
+    if (dom.printArea) dom.printArea.innerHTML = '';
+    if (typeof window.printIsolatedHtml === 'function') {
+      window.printIsolatedHtml(a4Html, { template: 'a4', title: `Ledger-${party.name || 'Statement'}` });
+    } else {
+      dom.printArea.innerHTML = a4Html;
+      window.print();
+    }
   }
 
   // Render Thermal Receipt Ledger Template (80mm / 58mm roll)
@@ -1492,7 +1500,6 @@
 
     const is58 = (paperWidth === '58mm');
     setPrintPageStyle(is58 ? '58mm auto' : '80mm auto');
-    dom.printArea.className = `acc-print-container ${is58 ? 'acc-print-thermal-58mm' : 'acc-print-thermal-80mm'}`;
 
     const opBalFormatted = formatMoney(Math.abs(ledger.openingBalance));
     const opBalTag = ledger.openingBalance !== 0
@@ -1504,7 +1511,7 @@
       ? `${closeFormatted} ${ledger.closingBalance > 0 ? (isSupp ? 'Cr / Payable' : 'Dr / Receivable') : (isSupp ? 'Dr / Advance' : 'Cr / Advance')}`
       : 'Rs. 0.00';
 
-    dom.printArea.innerHTML = `
+    const thermalHtml = `
       <div class="acc-thermal-slip">
         <div class="acc-thermal-header">
           <div class="acc-thermal-title">SHAHZAIB TRADERS</div>
@@ -1591,7 +1598,17 @@
       </div>
     `;
 
-    window.print();
+    if (dom.printArea) dom.printArea.innerHTML = '';
+    if (typeof window.printIsolatedHtml === 'function') {
+      window.printIsolatedHtml(thermalHtml, {
+        template: 'thermal',
+        paperWidth: is58 ? '58mm' : '80mm',
+        title: `Ledger-${party.name || 'Statement'}`
+      });
+    } else {
+      dom.printArea.innerHTML = thermalHtml;
+      window.print();
+    }
   }
 
   // ========================================================

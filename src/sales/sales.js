@@ -681,6 +681,18 @@
   // ========================================================
   // ADD PRODUCT TO BILL / CART
   // ========================================================
+  function isSameCartProduct(it, p) {
+    if (!it || !p) return false;
+    if (it.productId && p.id && String(it.productId) === String(p.id)) return true;
+    const c1 = String(it.productCode || it.code || '').trim();
+    const c2 = String(p.code || p.productCode || '').trim();
+    if (c1 && c2 && c1 !== '-' && c1.toLowerCase() === c2.toLowerCase()) return true;
+    const t1 = String(it.productTitle || it.title || '').trim().toLowerCase();
+    const t2 = String(p.titleEng || p.title || p.productTitle || p.name || '').trim().toLowerCase();
+    if (t1 && t2 && t1 === t2 && (!p.id || !it.productId)) return true;
+    return false;
+  }
+
   function addProductToCart(productId, quantity = 1, forcedRate = null, bypassModal = false) {
     let p = (typeof productId === 'object' && productId !== null)
       ? productId
@@ -691,8 +703,6 @@
       return;
     }
 
-
-
     // Prompt user to select Retailer or Wholesale rate if not bypassed and not explicitly forced
     const chkAsk = document.getElementById('chkRateModalAlwaysAsk');
     const alwaysAsk = chkAsk ? chkAsk.checked : true;
@@ -702,16 +712,7 @@
     }
 
     const requestedQty = Math.max(1, Number(quantity) || 1);
-    const existingIdx = saleState.items.findIndex(it => {
-      if (it.productId && p.id && String(it.productId) === String(p.id)) return true;
-      const c1 = String(it.productCode || '').trim();
-      const c2 = String(p.code || '').trim();
-      if (c1 && c2 && c1 !== '-' && c1.toLowerCase() === c2.toLowerCase()) return true;
-      const t1 = String(it.productTitle || it.title || '').trim().toLowerCase();
-      const t2 = String(p.titleEng || p.title || '').trim().toLowerCase();
-      if (t1 && t2 && t1 === t2 && (!p.id || !it.productId)) return true;
-      return false;
-    });
+    const existingIdx = saleState.items.findIndex(it => isSameCartProduct(it, p));
     const existingQty = existingIdx !== -1 ? Number(saleState.items[existingIdx].totalQty || 0) : 0;
 
     let qtyToAdd = requestedQty;
@@ -1400,6 +1401,7 @@
     el.customerPrevBalance = document.getElementById('saleCustomerPrevBalance');
     el.storeTitle = document.getElementById('saleStoreTitle');
     el.description = document.getElementById('saleDescription');
+    el.remarksInput = document.getElementById('saleRemarksInput');
 
     // Item Entry Row
     el.itemCode = document.getElementById('saleItemCode');
@@ -2029,7 +2031,7 @@
     const discAmt = grossLine * (discPct / 100);
     const netLine = Math.max(0, grossLine - discAmt);
 
-    const existingIdx = saleState.items.findIndex(it => it.productId === p.id || it.productCode === p.code);
+    const existingIdx = saleState.items.findIndex(it => isSameCartProduct(it, p));
 
     // Warning if selling below purchase cost!
     if (costPrice > 0 && rate < costPrice) {
@@ -2763,7 +2765,7 @@
         partyTypeName: ptTitle,
         customerPhone: chosenCustomerPhone,
         areaName: chosenCustomerArea,
-        description: el.description?.value || '',
+        description: el.remarksInput?.value?.trim() || el.description?.value?.trim() || '',
         storeTitle: el.storeTitle?.value || 'Main Store',
         paymentType: paymentTypeVal,
         previousBalance: prevBal,
@@ -2871,6 +2873,7 @@
       if (shouldPrint) {
         await openReceiptModal({
           ...saleRecord,
+          id: res?.id || saleRecord.id,
           voucherNo: res?.voucherNo || saleRecord.voucherNo,
           items: itemsSnapshot,
           billStatus: chosenStatus
@@ -2925,6 +2928,7 @@
       el.customerPrevBalance.className = 'font-num font-bold text-accent';
     }
     if (el.description) el.description.value = '';
+    if (el.remarksInput) el.remarksInput.value = '';
     if (el.specialDiscount) el.specialDiscount.value = 0;
     if (el.specialDiscountPercent) el.specialDiscountPercent.value = 0;
     if (el.paidAmount) {
@@ -2977,225 +2981,22 @@
   let isPrintingLocked = false;
 
   function printIsolatedHtml(htmlContent, options = {}) {
-    const { template = 'thermal', paperWidth = '80mm' } = options;
-    const isA4 = (template === 'a4');
-    const is58 = (paperWidth === '58mm' || template === '58mm');
-    const paperW = isA4 ? '210mm' : (is58 ? '58mm' : '80mm');
-
-    let iframe = document.getElementById('salesIsolatedPrintFrame');
-    if (!iframe) {
-      iframe = document.createElement('iframe');
-      iframe.id = 'salesIsolatedPrintFrame';
-      iframe.style.position = 'fixed';
-      iframe.style.top = '0';
-      iframe.style.left = '0';
-      iframe.style.width = isA4 ? '210mm' : paperW;
-      iframe.style.height = isA4 ? '297mm' : '100%';
-      iframe.style.border = '0';
-      iframe.style.opacity = '0';
-      iframe.style.pointerEvents = 'none';
-      iframe.style.zIndex = '-99999';
-      document.body.appendChild(iframe);
-    } else {
-      iframe.style.position = 'fixed';
-      iframe.style.top = '0';
-      iframe.style.left = '0';
-      iframe.style.width = isA4 ? '210mm' : paperW;
-      iframe.style.height = isA4 ? '297mm' : '100%';
-      iframe.style.border = '0';
-      iframe.style.opacity = '0';
-      iframe.style.pointerEvents = 'none';
-      iframe.style.zIndex = '-99999';
-    }
-
-    const iframeDoc = iframe.contentWindow.document;
-    iframeDoc.open();
-
-    let pageRule = '';
-    let containerStyles = '';
-
-    if (isA4) {
-      pageRule = `@page { size: A4 portrait; margin: 0; }`;
-      containerStyles = `
-        html, body {
-          margin: 0 !important;
-          padding: 0 !important;
-          width: 210mm !important;
-          height: 297mm !important;
-          max-height: 297mm !important;
-          overflow: hidden !important;
-          background: #ffffff !important;
-          color: #0f172a !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .invoice-container.invoice-a4 {
-          width: 210mm !important;
-          height: 297mm !important;
-          max-height: 297mm !important;
-          min-height: 297mm !important;
-          padding: 10mm 14mm 8mm 14mm !important;
-          box-sizing: border-box !important;
-          box-shadow: none !important;
-          margin: 0 !important;
-          display: flex !important;
-          flex-direction: column !important;
-          justify-content: space-between !important;
-          page-break-after: avoid !important;
-          page-break-inside: avoid !important;
-          overflow: hidden !important;
-        }
-      `;
-    } else {
-      // Clean continuous thermal paper roll: NEVER enforce fixed page height or fake offsets
-      pageRule = `@page { size: auto; margin: 0mm; }`;
-      containerStyles = `
-        html, body {
-          margin: 0 !important;
-          padding: 0 !important;
-          width: 100% !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-          visibility: visible !important;
-          opacity: 1 !important;
-          overflow: visible !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        body * {
-          visibility: visible !important;
-          opacity: 1 !important;
-        }
-        .sale-doc-thermal, .thermal-slip-paper {
-          width: ${is58 ? '48mm' : '72mm'} !important;
-          max-width: ${is58 ? '48mm' : '72mm'} !important;
-          min-width: ${is58 ? '48mm' : '72mm'} !important;
-          margin: 0 auto !important;
-          padding: 2mm 1mm 4mm 1mm !important;
-          box-shadow: none !important;
-          box-sizing: border-box !important;
-          page-break-after: avoid !important;
-          page-break-inside: avoid !important;
-          visibility: visible !important;
-          opacity: 1 !important;
-          overflow: visible !important;
-          font-size: ${is58 ? '9px' : '10.5px'} !important;
-        }
-        .sale-doc-thermal * {
-          visibility: visible !important;
-          opacity: 1 !important;
-        }
-      `;
-    }
-
-    const baseTag = document.baseURI ? `<base href="${document.baseURI}">` : '';
-
-    iframeDoc.write(`<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  ${baseTag}
-  <title>Shahzaib Traders Invoice</title>
-  <link rel="stylesheet" href="shared/styles.css">
-  <link rel="stylesheet" href="sales/sales.css">
-  <style>
-    ${pageRule}
-    *, *::before, *::after {
-      box-sizing: border-box;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    @media print {
-      html, body {
-        visibility: visible !important;
-        background: #ffffff !important;
-        color: #000000 !important;
-        opacity: 1 !important;
-      }
-      body, body * {
-        visibility: visible !important;
-        opacity: 1 !important;
-      }
-    }
-    @media screen {
-      html, body, body * {
-        visibility: visible !important;
-      }
-    }
-    ${containerStyles}
-  </style>
-</head>
-<body>
-  ${htmlContent}
-</body>
-</html>`);
-    iframeDoc.close();
-
-    let hasTriggered = false;
-    const triggerPrint = () => {
-      if (hasTriggered) return;
-      hasTriggered = true;
-
-      setTimeout(() => {
-        try {
-          iframe.contentWindow.focus();
-          iframe.contentWindow.print();
-        } catch (err) {
-          console.error('Isolated print failed, falling back to window.print():', err);
-          window.print();
-        }
-      }, 120);
-    };
-
-    // If there are images, wait for them to load once before printing
-    const imgs = iframeDoc.querySelectorAll('img');
-    if (imgs.length > 0) {
-      let loaded = 0;
-      const onDone = () => {
-        loaded++;
-        if (loaded >= imgs.length) {
-          triggerPrint();
-        }
-      };
-      imgs.forEach(img => {
-        if (img.complete) {
-          loaded++;
-        } else {
-          img.addEventListener('load', onDone, { once: true });
-          img.addEventListener('error', onDone, { once: true });
-        }
-      });
-      if (loaded >= imgs.length) {
-        triggerPrint();
-      } else {
-        setTimeout(triggerPrint, 350);
-      }
-    } else {
-      setTimeout(triggerPrint, 120);
+    if (typeof window.printIsolatedHtml === 'function') {
+      return window.printIsolatedHtml(htmlContent, options);
     }
   }
-  window.printIsolatedHtml = printIsolatedHtml;
 
   function doPrintSaleBill() {
     if (isPrintingLocked) return;
     isPrintingLocked = true;
     setTimeout(() => { isPrintingLocked = false; }, 1800);
 
-    let printStyle = document.getElementById('saleDynamicPrintStyle');
-    if (!printStyle) {
-      printStyle = document.createElement('style');
-      printStyle.id = 'saleDynamicPrintStyle';
-      document.head.appendChild(printStyle);
-    }
+    // Clean up any legacy injected style tags
+    const legacyStyle = document.getElementById('saleDynamicPrintStyle');
+    if (legacyStyle) legacyStyle.remove();
 
     const tpl = salePrintStudioState.template;
     const width = salePrintStudioState.paperWidth || '80mm';
-
-    if (tpl === 'a4') {
-      printStyle.innerHTML = `@page { size: A4 portrait; margin: 0; }`;
-    } else {
-      printStyle.innerHTML = `@page { size: auto; margin: 0; }`;
-    }
 
     let contentHtml = el.receiptArea ? el.receiptArea.innerHTML : '';
     if (!contentHtml || !contentHtml.trim()) {
@@ -3206,7 +3007,7 @@
 
     document.body.classList.add('printing-sale-bill');
 
-    printIsolatedHtml(contentHtml, { template: tpl, paperWidth: width });
+    printIsolatedHtml(contentHtml, { template: tpl, paperWidth: width, title: 'Sale Invoice' });
 
     const cleanup = () => {
       document.body.classList.remove('printing-sale-bill');
@@ -3470,6 +3271,7 @@
             <div class="a4-notes-box-wrapper">
               <div class="navy-bar-header">Special Notes and Instructions</div>
               <div class="a4-notes-box-content">
+                ${cleanInvoiceEmoji(currentSaleObj.description || '').trim() ? `<div style="margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed #cbd5e1; font-weight: 700; color: #0f172a;">Note: ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}</div>` : ''}
                 ${window.escapeHtml(terms)}
                 ${includePrevBill ? `<div style="margin-top: 6px; font-weight: 700; color: #003d6b;">* Includes Previous Bill / Balance: Rs ${prevBillVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>` : ''}
               </div>
@@ -3726,6 +3528,10 @@
         </div>
 
         <!-- Signatures & Footer -->
+        ${cleanInvoiceEmoji(currentSaleObj.description || '').trim() ? `
+        <div style="margin: 6px 0; padding: 4px 6px; border: 1px dashed #64748b; border-radius: 3px; font-size: 10.5px; text-align: left; word-break: break-word;">
+          <strong>Note:</strong> ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}
+        </div>` : ''}
         <div class="thermal-signature-row">
           <span>Signature: __________________</span>
         </div>
@@ -3794,6 +3600,7 @@
       paymentType: el.paymentType?.value || 'Cash',
       customerPhone: el.customerPhone?.value || '',
       areaName: el.customerArea?.value || '',
+      description: el.remarksInput?.value?.trim() || el.description?.value?.trim() || '',
       grossAmount: Number(el.grossTotal?.textContent.replace(/[^0-9.-]/g, '') || 0),
       discount: Number(el.specialDiscount?.value || 0),
       netAmount: Number(el.netTotal?.textContent.replace(/[^0-9.-]/g, '') || 0),
@@ -3882,7 +3689,8 @@
     const isEstimated = (s.billStatus === 'Estimated');
     let rawPrevBal = Number(s.previousBalance !== undefined && s.previousBalance !== null ? s.previousBalance : (el.customerPrevBalance?.dataset?.rawBalance || 0));
 
-    // Auto-fetch prior ledger balance from database if previousBalance is 0 or unrecorded
+    // Auto-fetch prior ledger balance only for unsaved drafts where previousBalance is 0/unrecorded.
+    // Saved bills (s.id present) already carry the exact previousBalance recorded at sale time.
     let partyIdToCheck = (s.partyId && s.partyId !== 'walk-in') ? s.partyId : (saleState.selectedCustomer?.id || null);
     if (!partyIdToCheck && s.partyTitle) {
       const cleanTitle = String(s.partyTitle).trim().toLowerCase();
@@ -3892,19 +3700,12 @@
       }
     }
 
-    if ((!rawPrevBal || rawPrevBal <= 0) && partyIdToCheck && !isEstimated) {
+    if (!s.id && (!rawPrevBal || rawPrevBal <= 0) && partyIdToCheck && !isEstimated) {
       try {
         if (window.accountsAPI?.getPartyLedger) {
           const ledger = await window.accountsAPI.getPartyLedger(partyIdToCheck);
-          if (ledger && typeof ledger.closingBalance === 'number') {
-            const billDue = Number(s.balanceDue ?? (Number(s.netAmount || 0) - Number(s.paidAmount || 0))) || 0;
-            // If the bill was already saved/recorded in the ledger, the balance prior to this bill was (closingBalance - billDue)
-            const computedPrior = s.id ? (ledger.closingBalance - billDue) : ledger.closingBalance;
-            if (computedPrior > 0) {
-              rawPrevBal = computedPrior;
-            } else if (ledger.closingBalance > 0 && !s.id) {
-              rawPrevBal = ledger.closingBalance;
-            }
+          if (ledger && typeof ledger.closingBalance === 'number' && ledger.closingBalance > 0) {
+            rawPrevBal = ledger.closingBalance;
           }
         }
       } catch (err) {
@@ -4388,6 +4189,7 @@
     if (el.paymentType) el.paymentType.value = sale.paymentType || 'Cash';
     if (el.storeTitle) el.storeTitle.value = sale.storeTitle || 'Main Store';
     if (el.description) el.description.value = sale.description || '';
+    if (el.remarksInput) el.remarksInput.value = sale.description || '';
     const saleDisc = Number(sale.discount || 0);
     if (el.specialDiscount) el.specialDiscount.value = saleDisc;
     const saleGross = Number(sale.totalAmount || sale.grossAmount || 0);
@@ -4534,6 +4336,7 @@
     if (el.paymentType) el.paymentType.value = sale.paymentType || 'Cash';
     if (el.storeTitle) el.storeTitle.value = sale.storeTitle || 'Main Store';
     if (el.description) el.description.value = sale.description || '';
+    if (el.remarksInput) el.remarksInput.value = sale.description || '';
     if (el.specialDiscount) el.specialDiscount.value = Number(sale.discount || 0);
     if (el.paidAmount) {
       el.paidAmount.value = Number(sale.paidAmount || 0);
@@ -5341,19 +5144,31 @@
       return;
     }
 
-    const returnRate = Number(retEl.rateInput?.value) || 0;
-    const lineAmt = totalQty * returnRate;
+    const baseReturnRate = Number(retEl.rateInput?.value) || 0;
+    const specPctInput = document.getElementById('returnSpecialDiscountPercent');
+    const activeDiscPct = Math.max(0, Math.min(100, Number(specPctInput?.value) || 0));
+    const effectiveReturnRate = activeDiscPct > 0 
+      ? Math.max(0, Math.round((baseReturnRate - (baseReturnRate * (activeDiscPct / 100))) * 100) / 100)
+      : baseReturnRate;
+    const lineDiscAmt = Math.round(((baseReturnRate - effectiveReturnRate) * totalQty) * 100) / 100;
+    const lineAmt = Math.round((totalQty * effectiveReturnRate) * 100) / 100;
     const condition = retEl.itemCondition?.value || 'Good';
 
     // Check if item already exists in return list
-    const existingIdx = returnState.items.findIndex(it => (p.id && String(it.productId) === String(p.id)) || (p.code && it.productCode === p.code));
+    const existingIdx = returnState.items.findIndex(it => isSameCartProduct(it, p));
     if (existingIdx !== -1) {
-      returnState.items[existingIdx].packQty += packQty;
-      returnState.items[existingIdx].unitQty += unitQty;
-      returnState.items[existingIdx].totalQty += totalQty;
-      returnState.items[existingIdx].returnRate = returnRate;
-      returnState.items[existingIdx].netAmount += lineAmt;
-      returnState.items[existingIdx].condition = condition;
+      const it = returnState.items[existingIdx];
+      it.packQty += packQty;
+      it.unitQty += unitQty;
+      it.totalQty += totalQty;
+      it.listPrice = baseReturnRate;
+      it.returnRate = effectiveReturnRate;
+      it.discountType = 'percent';
+      it.discountValue = activeDiscPct;
+      it.discountPercent = activeDiscPct;
+      it.discountAmount = Math.round(((baseReturnRate - effectiveReturnRate) * it.totalQty) * 100) / 100;
+      it.netAmount = Math.round((effectiveReturnRate * it.totalQty) * 100) / 100;
+      it.condition = condition;
     } else {
       returnState.items.push({
         productId: p.id || '',
@@ -5364,7 +5179,12 @@
         packQty,
         unitQty,
         totalQty,
-        returnRate,
+        listPrice: baseReturnRate,
+        discountType: 'percent',
+        discountValue: activeDiscPct,
+        discountPercent: activeDiscPct,
+        discountAmount: lineDiscAmt,
+        returnRate: effectiveReturnRate,
         netAmount: lineAmt
       });
     }
@@ -5372,6 +5192,7 @@
     const pageSize = returnState.slipPageSize || 10;
     returnState.slipCurrentPage = Math.ceil(returnState.items.length / pageSize) || 1;
 
+    syncReturnSpecialDiscountInputsFromCart();
     renderReturnItemsTable();
     updateReturnTotals();
     updateReturnSlipMeta();
@@ -5566,19 +5387,32 @@
 
     const pId = p.id || p.code;
     const rateMode = p._chosenRateType || posReturnCatalogState.rowRates[pId] || posReturnCatalogState.defaultRateMode || 'retail';
-    const rate = rateMode === 'wholesale'
+    const baseRate = rateMode === 'wholesale'
       ? (Number(p.wholesalePrice) || Number(p.retailPrice) || 0)
       : (Number(p.retailPrice) || Number(p.wholesalePrice) || 0);
 
     const qty = Math.max(1, Number(qtyToAdd) || 1);
+    const specPctInput = document.getElementById('returnSpecialDiscountPercent');
+    const activeDiscPct = Math.max(0, Math.min(100, Number(specPctInput?.value) || 0));
+    const effectiveRate = activeDiscPct > 0
+      ? Math.max(0, Math.round((baseRate - (baseRate * (activeDiscPct / 100))) * 100) / 100)
+      : baseRate;
+    const lineDiscAmt = Math.round(((baseRate - effectiveRate) * qty) * 100) / 100;
+    const lineNet = Math.round((qty * effectiveRate) * 100) / 100;
 
-    const existingIdx = returnState.items.findIndex(it => (p.id && String(it.productId) === String(p.id)) || (p.code && it.productCode === p.code));
+    const existingIdx = returnState.items.findIndex(it => isSameCartProduct(it, p));
     const pageSize = returnState.slipPageSize || 10;
     if (existingIdx !== -1) {
-      returnState.items[existingIdx].totalQty += qty;
-      returnState.items[existingIdx].unitQty = (Number(returnState.items[existingIdx].unitQty) || 0) + qty;
-      returnState.items[existingIdx].returnRate = rate;
-      returnState.items[existingIdx].netAmount = returnState.items[existingIdx].totalQty * rate;
+      const it = returnState.items[existingIdx];
+      it.totalQty += qty;
+      it.unitQty = (Number(it.unitQty) || 0) + qty;
+      it.listPrice = baseRate;
+      it.returnRate = effectiveRate;
+      it.discountType = 'percent';
+      it.discountValue = activeDiscPct;
+      it.discountPercent = activeDiscPct;
+      it.discountAmount = Math.round(((baseRate - effectiveRate) * it.totalQty) * 100) / 100;
+      it.netAmount = Math.round((it.totalQty * effectiveRate) * 100) / 100;
       returnState.slipCurrentPage = Math.floor(existingIdx / pageSize) + 1;
     } else {
       returnState.items.push({
@@ -5589,8 +5423,13 @@
         packQty: 0,
         unitQty: qty,
         totalQty: qty,
-        returnRate: rate,
-        netAmount: qty * rate,
+        listPrice: baseRate,
+        discountType: 'percent',
+        discountValue: activeDiscPct,
+        discountPercent: activeDiscPct,
+        discountAmount: lineDiscAmt,
+        returnRate: effectiveRate,
+        netAmount: lineNet,
         condition: 'Good'
       });
       returnState.slipCurrentPage = Math.ceil(returnState.items.length / pageSize) || 1;
@@ -5605,6 +5444,7 @@
       }
     }
 
+    syncReturnSpecialDiscountInputsFromCart();
     renderReturnItemsTable();
     updateReturnTotals();
     updateReturnSlipMeta();
@@ -5615,13 +5455,17 @@
 
   function adjustReturnCartItemQty(idx, delta) {
     if (!returnState.items[idx]) return;
-    const current = Number(returnState.items[idx].totalQty) || 1;
+    const it = returnState.items[idx];
+    const current = Number(it.totalQty) || 1;
     const next = current + delta;
     if (next <= 0) {
       removeReturnItem(idx);
     } else {
-      returnState.items[idx].totalQty = next;
-      returnState.items[idx].netAmount = next * Number(returnState.items[idx].returnRate || 0);
+      it.totalQty = next;
+      const listP = Number(it.listPrice || it.returnRate || 0);
+      it.discountAmount = Math.round(((listP - Number(it.returnRate || 0)) * next) * 100) / 100;
+      it.netAmount = Math.round((next * Number(it.returnRate || 0)) * 100) / 100;
+      syncReturnSpecialDiscountInputsFromCart();
       renderReturnItemsTable();
       updateReturnTotals();
       updateReturnSlipMeta();
@@ -5698,11 +5542,126 @@
     }
   }
 
+  function syncReturnSpecialDiscountInputsFromCart() {
+    if (!returnState.items || returnState.items.length === 0) {
+      const specPctInput = document.getElementById('returnSpecialDiscountPercent');
+      const specDiscAmtInput = document.getElementById('returnSpecialDeduction');
+      if (specPctInput && document.activeElement !== specPctInput) specPctInput.value = 0;
+      if (specDiscAmtInput && document.activeElement !== specDiscAmtInput) specDiscAmtInput.value = 0;
+      return;
+    }
+    let catalogGross = 0;
+    let totalDiscAmt = 0;
+    returnState.items.forEach(it => {
+      const listP = Number(it.listPrice || it.returnRate || 0);
+      const q = Number(it.totalQty || 0);
+      catalogGross += (listP * q);
+      totalDiscAmt += Number(it.discountAmount || 0);
+    });
+    const avgPct = catalogGross > 0 ? ((totalDiscAmt / catalogGross) * 100) : 0;
+    const specPctInput = document.getElementById('returnSpecialDiscountPercent');
+    const specDiscAmtInput = document.getElementById('returnSpecialDeduction');
+    if (specPctInput && document.activeElement !== specPctInput) {
+      specPctInput.value = avgPct > 0 ? (Number.isInteger(avgPct) ? avgPct : Number(avgPct.toFixed(2))) : 0;
+    }
+    if (specDiscAmtInput && document.activeElement !== specDiscAmtInput) {
+      specDiscAmtInput.value = Math.round(totalDiscAmt);
+    }
+  }
+
+  function applyReturnSpecialDiscountToCart(pct, syncInput = true, origin = null) {
+    const discountPct = Math.max(0, Math.min(100, Number(pct) || 0));
+    let totalDiscAmt = 0;
+    (returnState.items || []).forEach(it => {
+      const baseRate = Number(it.listPrice || it.returnRate || 0);
+      it.listPrice = baseRate;
+      it.discountType = 'percent';
+      it.discountValue = discountPct;
+      it.discountPercent = discountPct;
+      const netRate = baseRate - (baseRate * (discountPct / 100));
+      it.returnRate = Math.max(0, Math.round(netRate * 100) / 100);
+      const lineDiscAmt = Math.round(((baseRate - it.returnRate) * (Number(it.totalQty) || 1)) * 100) / 100;
+      it.discountAmount = lineDiscAmt;
+      it.netAmount = Math.max(0, Math.round((it.returnRate * (Number(it.totalQty) || 1)) * 100) / 100);
+      totalDiscAmt += lineDiscAmt;
+    });
+
+    const specPctInput = document.getElementById('returnSpecialDiscountPercent');
+    const specDiscAmtInput = document.getElementById('returnSpecialDeduction');
+
+    if (origin !== 'percent' && specPctInput && document.activeElement !== specPctInput) {
+      specPctInput.value = discountPct > 0 ? (Number.isInteger(discountPct) ? discountPct : Number(discountPct.toFixed(2))) : 0;
+    }
+    if (origin !== 'amount' && specDiscAmtInput && document.activeElement !== specDiscAmtInput) {
+      specDiscAmtInput.value = Math.round(totalDiscAmt);
+    }
+
+    renderReturnItemsTable();
+    updateReturnTotals();
+    updateReturnSlipMeta();
+  }
+
+  function changeReturnItemDisc(idx, discVal, discType) {
+    const it = returnState.items[idx];
+    if (!it) return;
+    if (discType) it.discountType = discType;
+    else if (!it.discountType) it.discountType = 'percent';
+
+    const listP = Number(it.listPrice || it.returnRate || 0);
+    it.listPrice = listP;
+    const val = Math.max(0, Number(discVal) || 0);
+    it.discountValue = val;
+
+    if (it.discountType === 'percent') {
+      const pct = Math.min(100, val);
+      it.discountPercent = pct;
+      const netRate = listP - (listP * (pct / 100));
+      it.returnRate = Math.max(0, Math.round(netRate * 100) / 100);
+      it.discountAmount = Math.round(((listP - it.returnRate) * (Number(it.totalQty) || 1)) * 100) / 100;
+    } else {
+      const flat = Math.min(listP, val);
+      it.discountValue = flat;
+      it.returnRate = Math.max(0, Math.round((listP - flat) * 100) / 100);
+      it.discountAmount = Math.round((flat * (Number(it.totalQty) || 1)) * 100) / 100;
+      it.discountPercent = listP > 0 ? Number((((listP - it.returnRate) / listP) * 100).toFixed(2)) : 0;
+    }
+
+    it.netAmount = Math.round((it.returnRate * (Number(it.totalQty) || 1)) * 100) / 100;
+    syncReturnSpecialDiscountInputsFromCart();
+    renderReturnItemsTable();
+    updateReturnTotals();
+    updateReturnSlipMeta();
+  }
+
+  function toggleReturnItemDiscType(idx) {
+    const it = returnState.items[idx];
+    if (!it) return;
+    const listP = Number(it.listPrice || it.returnRate || 0);
+    it.listPrice = listP;
+    if (it.discountType === 'percent') {
+      it.discountType = 'flat';
+      const flat = listP > 0 ? (listP * ((Number(it.discountValue) || 0) / 100)) : 0;
+      it.discountValue = Math.round(flat * 100) / 100;
+    } else {
+      it.discountType = 'percent';
+      const pct = listP > 0 ? (((Number(it.discountValue) || 0) / listP) * 100) : 0;
+      it.discountValue = Number(pct.toFixed(2));
+    }
+    changeReturnItemDisc(idx, it.discountValue, it.discountType);
+  }
+
   function updateReturnItemRate(idx, rateVal) {
     if (returnState.items[idx]) {
       const r = Math.max(0, Number(rateVal) || 0);
-      returnState.items[idx].returnRate = r;
-      returnState.items[idx].netAmount = returnState.items[idx].totalQty * r;
+      const it = returnState.items[idx];
+      it.listPrice = r;
+      it.returnRate = r;
+      it.discountType = 'percent';
+      it.discountValue = 0;
+      it.discountPercent = 0;
+      it.discountAmount = 0;
+      it.netAmount = it.totalQty * r;
+      syncReturnSpecialDiscountInputsFromCart();
       renderReturnItemsTable();
       updateReturnTotals();
       updateReturnSlipMeta();
@@ -5712,8 +5671,12 @@
   function setReturnItemQty(idx, qtyVal) {
     if (returnState.items[idx]) {
       const q = Math.max(1, Number(qtyVal) || 1);
-      returnState.items[idx].totalQty = q;
-      returnState.items[idx].netAmount = q * Number(returnState.items[idx].returnRate || 0);
+      const it = returnState.items[idx];
+      it.totalQty = q;
+      const listP = Number(it.listPrice || it.returnRate || 0);
+      it.discountAmount = Math.round(((listP - Number(it.returnRate || 0)) * q) * 100) / 100;
+      it.netAmount = Math.round((q * Number(it.returnRate || 0)) * 100) / 100;
+      syncReturnSpecialDiscountInputsFromCart();
       renderReturnItemsTable();
       updateReturnTotals();
       updateReturnSlipMeta();
@@ -5727,6 +5690,14 @@
       const totalPages = Math.ceil(returnState.items.length / pageSize) || 1;
       if (returnState.slipCurrentPage > totalPages) {
         returnState.slipCurrentPage = totalPages;
+      }
+      if (returnState.items.length === 0) {
+        const specPct = document.getElementById('returnSpecialDiscountPercent');
+        const specAmt = document.getElementById('returnSpecialDeduction');
+        if (specPct) specPct.value = 0;
+        if (specAmt) specAmt.value = 0;
+      } else {
+        syncReturnSpecialDiscountInputsFromCart();
       }
       renderReturnItemsTable();
       updateReturnTotals();
@@ -5777,6 +5748,9 @@
         const prod = (window.appData?.products || []).find(p => String(p.id) === String(item.productId) || String(p.code) === String(item.productCode)) || {};
         const stockQty = Number(prod.stockQty || 0);
         const cond = item.condition || 'Good';
+        const listP = Number(item.listPrice || item.returnRate || 0);
+        const discValDisplay = Number(item.discountValue !== undefined ? item.discountValue : (item.discountPercent || 0));
+        const isFlatDisc = (item.discountType === 'flat');
 
         const tr = document.createElement('tr');
         tr.className = 'pos-bill-row';
@@ -5802,14 +5776,33 @@
           <td class="pos-cell-rate text-center" style="text-align: center; vertical-align: middle;">
             <div class="pos-inline-input-wrap rate-input-wrap" style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; margin: 0 auto;">
               <span class="cur-sym" style="font-size: 11px; font-weight: 700; color: #64748b;">Rs</span>
-              <input type="number" class="pos-inline-inp font-num font-bold text-center" style="width: 78px; height: 28px; padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 13px;" min="0" step="1" value="${Number(item.returnRate || 0)}" onchange="window.SalesModule.updateReturnItemRate(${idx}, this.value)">
+              <input type="number" class="pos-inline-inp font-num font-bold text-center" style="width: 78px; height: 28px; padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 13px;" min="0" step="1" value="${Number(item.returnRate || 0)}" onchange="window.SalesModule.updateReturnItemRate(${idx}, this.value)" onfocus="this.select()" title="Edit unit return rate">
             </div>
           </td>
           <td class="pos-cell-qty text-center" style="text-align: center; vertical-align: middle;">
             <div class="pos-row-qty-stepper" style="display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;">
               <button type="button" class="pos-qty-btn-step" onclick="window.SalesModule.adjustReturnCartItemQty(${idx}, -1)" title="Decrease quantity">−</button>
-              <input type="number" class="pos-qty-input-step font-num font-bold text-center" style="width: 44px; height: 26px; border: none; background: transparent; text-align: center;" min="1" value="${item.totalQty}" onchange="window.SalesModule.setReturnItemQty(${idx}, this.value)">
+              <input type="number" class="pos-qty-input-step font-num font-bold text-center" style="width: 44px; height: 26px; border: none; background: transparent; text-align: center;" min="1" value="${item.totalQty}" onchange="window.SalesModule.setReturnItemQty(${idx}, this.value)" onfocus="this.select()" title="Return quantity">
               <button type="button" class="pos-qty-btn-step" onclick="window.SalesModule.adjustReturnCartItemQty(${idx}, 1)" title="Increase quantity">+</button>
+            </div>
+          </td>
+          <td class="pos-cell-disc text-center" style="text-align: center; vertical-align: middle;">
+            <div class="disc-dual-wrap" style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; margin: 0 auto;">
+              <button type="button" class="btn-xs font-bold" onclick="window.SalesModule.toggleReturnItemDiscType(${idx})" 
+                style="padding: 3px 6px; font-size: 10.5px; border-radius: 5px; border: 1px solid #c4b5fd; background: ${isFlatDisc ? '#f3e8ff' : '#e0e7ff'}; color: #6d28d9; cursor: pointer;" 
+                title="Click to toggle between Percent (%) and Flat Rupee (Rs) discount">
+                ${isFlatDisc ? 'Rs' : '%'}
+              </button>
+              <div class="disc-sub-wrap" style="position: relative; display: inline-flex; align-items: center;">
+                <input type="number" class="pos-inline-inp disc-val-input font-num text-center font-bold" 
+                  style="width: 58px; height: 28px; padding: 2px 14px 2px 4px; border: 1.5px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 12.5px; font-weight: 700; color: #0f172a;" 
+                  value="${discValDisplay}" 
+                  min="0" ${isFlatDisc ? ('max="' + listP + '"') : 'max="100"'} step="0.5" 
+                  onchange="window.SalesModule.changeReturnItemDisc(${idx}, this.value, '${item.discountType || 'percent'}')" 
+                  onfocus="this.select()" 
+                  title="Discount ${isFlatDisc ? 'Amount in Rs' : 'Percentage (%)'}">
+                <span style="position: absolute; right: 4px; font-size: 9.5px; font-weight: 700; color: #64748b; pointer-events: none;">${isFlatDisc ? 'Rs' : '%'}</span>
+              </div>
             </div>
           </td>
           <td class="pos-cell-total font-num font-bold text-right" style="text-align: right; padding-right: 16px; color: #dc2626; font-size: 13.5px; white-space: nowrap; vertical-align: middle;">
@@ -5849,16 +5842,18 @@
   function updateReturnTotals() {
     const totalItems = returnState.items.length;
     let totalPieces = 0;
-    let grossRefund = 0;
+    let catalogGross = 0;
+    let totalDiscAmt = 0;
+    let netRefund = 0;
 
     returnState.items.forEach(it => {
-      totalPieces += Number(it.totalQty || 0);
-      grossRefund += Number(it.netAmount || 0);
+      const q = Number(it.totalQty || 0);
+      totalPieces += q;
+      const listP = Number(it.listPrice || it.returnRate || 0);
+      catalogGross += (listP * q);
+      totalDiscAmt += Number(it.discountAmount || 0);
+      netRefund += Number(it.netAmount || (q * Number(it.returnRate || 0)) || 0);
     });
-
-    const discInput = document.getElementById('returnSpecialDeduction');
-    const disc = Number(discInput?.value) || 0;
-    const netRefund = Math.max(0, grossRefund - disc);
 
     const totalItemsCount = document.getElementById('returnTotalItemsCount');
     const totalPiecesCount = document.getElementById('returnTotalPiecesCount');
@@ -5869,7 +5864,7 @@
     if (totalItemsCount) totalItemsCount.textContent = totalItems;
     if (totalPiecesCount) totalPiecesCount.textContent = totalPieces;
     if (countBadge) countBadge.textContent = `${totalItems} Items`;
-    if (grossRefundEl) grossRefundEl.textContent = `Rs ${grossRefund.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (grossRefundEl) grossRefundEl.textContent = `Rs ${catalogGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     if (netTotalEl) netTotalEl.textContent = `Rs ${netRefund.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     const refundMode = document.getElementById('returnRefundMode')?.value || 'Credit';
@@ -5978,6 +5973,7 @@
     const refundMode = document.getElementById('returnRefundMode');
     const entryDate = document.getElementById('returnEntryDate');
     const billRef = document.getElementById('returnOriginalBillRef');
+    const discPctInput = document.getElementById('returnSpecialDiscountPercent');
     const discInput = document.getElementById('returnSpecialDeduction');
 
     if (custName) custName.addEventListener('input', updateReturnSlipMeta);
@@ -5985,7 +5981,24 @@
     if (refundMode) refundMode.addEventListener('change', updateReturnSlipMeta);
     if (entryDate) entryDate.addEventListener('change', updateReturnSlipMeta);
     if (billRef) billRef.addEventListener('input', updateReturnSlipMeta);
-    if (discInput) discInput.addEventListener('input', updateReturnTotals);
+    if (discPctInput) {
+      discPctInput.addEventListener('input', (e) => {
+        const pct = Number(e.target.value) || 0;
+        applyReturnSpecialDiscountToCart(pct, true, 'percent');
+      });
+    }
+    if (discInput) {
+      discInput.addEventListener('input', (e) => {
+        let gross = 0;
+        returnState.items.forEach(it => {
+          const lp = Number(it.listPrice || it.returnRate || 0);
+          gross += (lp * Number(it.totalQty || 0));
+        });
+        const amt = Number(e.target.value) || 0;
+        const pct = gross > 0 ? (amt / gross) * 100 : 0;
+        applyReturnSpecialDiscountToCart(pct, true, 'amount');
+      });
+    }
 
     // Customer change is handled by selectReturnCustomer in bindReturnEvents
 
@@ -6018,21 +6031,30 @@
   }
 
   async function saveSaleReturn() {
+    if (returnState.isSaving) return;
+
     if (returnState.items.length === 0) {
       if (window.showToast) window.showToast('Please add at least one returned item to save.', 'warning');
       return;
     }
 
     let totalPieces = 0;
-    let grossRefund = 0;
+    let catalogGross = 0;
+    let totalDiscAmt = 0;
+    let netRefund = 0;
     returnState.items.forEach(it => {
-      totalPieces += Number(it.totalQty || 0);
-      grossRefund += Number(it.netAmount || 0);
+      const q = Number(it.totalQty || 0);
+      totalPieces += q;
+      const listP = Number(it.listPrice || it.returnRate || 0);
+      catalogGross += (listP * q);
+      totalDiscAmt += Number(it.discountAmount || 0);
+      netRefund += Number(it.netAmount || (q * Number(it.returnRate || 0)) || 0);
     });
 
     const discInput = document.getElementById('returnSpecialDeduction');
-    const disc = Number(discInput?.value) || 0;
-    const netRefund = Math.max(0, grossRefund - disc);
+    const discPctInput = document.getElementById('returnSpecialDiscountPercent');
+    const discAmt = Number(discInput?.value) || totalDiscAmt;
+    const discPct = Number(discPctInput?.value) || 0;
 
     const custNameInput = document.getElementById('returnCustomerName');
     const custPhoneInput = document.getElementById('returnCustomerPhone');
@@ -6061,15 +6083,79 @@
       refundMode: refundModeSelect?.value || retEl.refundMode?.value || 'Credit',
       totalItems: returnState.items.length,
       totalPieces,
+      grossAmount: catalogGross,
+      discount: discAmt,
+      specialDiscount: discAmt,
+      specialDiscountPercent: discPct,
       totalAmount: netRefund,
       paidRefund: (refundModeSelect?.value === 'Cash' || retEl.refundMode?.value === 'Cash') ? netRefund : 0
     };
 
-    try {
-      if (retEl.btnSave) retEl.btnSave.disabled = true;
-      const saveBtn = document.getElementById('btnReturnSave');
-      if (saveBtn) saveBtn.disabled = true;
+    returnState.isSaving = true;
+    if (retEl.btnSave) {
+      retEl.btnSave.disabled = true;
+      retEl.btnSave.textContent = 'Saving...';
+    }
+    const saveBtn = document.getElementById('btnReturnSave');
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
+    }
 
+    // Check for duplicate return entry
+    const checkDupFn = window.salesReturnAPI?.checkDuplicate || window.salesAPI?.checkDuplicate || window.api?.checkDuplicate || window.electronAPI?.checkDuplicate;
+    if (checkDupFn) {
+      try {
+        const dupRes = await checkDupFn({
+          module: 'sales_returns',
+          id: returnData.id,
+          partyId: returnData.partyId,
+          partyTitle: returnData.partyTitle,
+          entryDate: returnData.entryDate,
+          netAmount: returnData.totalAmount,
+          totalAmount: returnData.totalAmount,
+          items: returnState.items
+        });
+        if (dupRes && dupRes.duplicate) {
+          const firstMatch = (dupRes.matches && dupRes.matches[0]) || {};
+          const matchInfo = firstMatch.voucherNo ? ` (${firstMatch.voucherNo} dated ${firstMatch.entryDate})` : '';
+          const confirmMsg = `A similar return voucher already exists${matchInfo} for ${returnData.partyTitle} [Rs ${returnData.totalAmount}]. Are you sure you want to proceed with this return?`;
+
+          const proceed = await new Promise(resolve => {
+            if (window.openConfirmModal) {
+              window.openConfirmModal({
+                title: 'Duplicate Return Warning',
+                message: confirmMsg,
+                confirmText: 'Proceed',
+                cancelText: 'Cancel',
+                confirmClass: 'btn-primary',
+                onConfirm: () => resolve(true),
+                onCancel: () => resolve(false)
+              });
+            } else {
+              resolve(confirm(confirmMsg));
+            }
+          });
+
+          if (!proceed) {
+            returnState.isSaving = false;
+            if (retEl.btnSave) {
+              retEl.btnSave.disabled = false;
+              retEl.btnSave.textContent = 'Confirm Return';
+            }
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Confirm Return';
+            }
+            return;
+          }
+        }
+      } catch (dupErr) {
+        console.warn('Sales return duplicate check skipped on error:', dupErr);
+      }
+    }
+
+    try {
       if (window.salesReturnAPI?.saveReturn) {
         const res = await window.salesReturnAPI.saveReturn(returnData, returnState.items);
         if (res && res.success) {
@@ -6093,9 +6179,16 @@
     } catch (err) {
       alert('Error saving return: ' + err.message);
     } finally {
-      if (retEl.btnSave) retEl.btnSave.disabled = false;
+      returnState.isSaving = false;
+      if (retEl.btnSave) {
+        retEl.btnSave.disabled = false;
+        retEl.btnSave.textContent = 'Confirm Return';
+      }
       const saveBtn = document.getElementById('btnReturnSave');
-      if (saveBtn) saveBtn.disabled = false;
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Confirm Return';
+      }
     }
   }
 
@@ -6112,6 +6205,7 @@
     const refundMode = document.getElementById('returnRefundMode');
     const entryDate = document.getElementById('returnEntryDate');
     const billRef = document.getElementById('returnOriginalBillRef');
+    const discPctInput = document.getElementById('returnSpecialDiscountPercent');
     const discInput = document.getElementById('returnSpecialDeduction');
     const remInput = document.getElementById('returnRemarksInput');
     const prevBal = document.getElementById('returnCustomerPrevBalance');
@@ -6122,6 +6216,7 @@
     if (refundMode) refundMode.value = 'Credit';
     if (entryDate) entryDate.value = new Date().toISOString().slice(0, 10);
     if (billRef) billRef.value = '';
+    if (discPctInput) discPctInput.value = 0;
     if (discInput) discInput.value = 0;
     if (remInput) remInput.value = '';
     if (prevBal) {
@@ -6171,12 +6266,19 @@
 
     const calculatedGross = items.reduce((sum, it) => {
       const qty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
+      const listP = Number(it.listPrice ?? it.returnRate ?? it.rate ?? it.unitPrice ?? it.salePrice ?? it.retailPrice ?? it.wholesalePrice ?? 0);
+      return sum + (listP * qty);
+    }, 0);
+
+    const calculatedNet = items.reduce((sum, it) => {
+      const qty = Number(it.totalQty ?? it.quantity ?? it.qty ?? 1);
       const rate = Number(it.returnRate ?? it.rate ?? it.unitPrice ?? it.salePrice ?? it.retailPrice ?? it.wholesalePrice ?? 0);
       return sum + Number(it.netAmount ?? (qty * rate) ?? 0);
     }, 0);
 
-    const totalRefund = Number((r.totalAmount !== undefined && r.totalAmount !== null) ? r.totalAmount : calculatedGross);
-    const deduction = Math.max(0, calculatedGross - totalRefund);
+    const grossVal = Number(r.grossAmount || calculatedGross || 0);
+    const totalRefund = Number((r.totalAmount !== undefined && r.totalAmount !== null) ? r.totalAmount : calculatedNet);
+    const deduction = Math.max(0, Number(r.specialDiscount !== undefined ? r.specialDiscount : (r.discount !== undefined ? r.discount : (grossVal - totalRefund))));
 
     let totalPieces = Number(r.totalPieces || 0);
     if (!totalPieces) {
@@ -6198,7 +6300,7 @@
       saleVoucherRef,
       refundMode,
       totalRefund,
-      calculatedGross,
+      calculatedGross: grossVal,
       deduction,
       totalPieces,
       paperWidth: returnPrintStudioState.paperWidth || '80mm'
@@ -6373,6 +6475,10 @@
         </div>
 
         <!-- Signatures & Footer -->
+        ${cleanInvoiceEmoji(currentReturnObj.description || '').trim() ? `
+        <div style="margin: 6px 0; padding: 4px 6px; border: 1px dashed #64748b; border-radius: 3px; font-size: 10.5px; text-align: left; word-break: break-word;">
+          <strong>Note:</strong> ${window.escapeHtml(cleanInvoiceEmoji(currentReturnObj.description || '').trim())}
+        </div>` : ''}
         <div class="thermal-signature-row">
           <span>Signature: __________________</span>
         </div>
@@ -6640,18 +6746,9 @@
     const tpl = returnPrintStudioState.template;
     const width = returnPrintStudioState.paperWidth || '80mm';
 
-    let printStyle = document.getElementById('saleBillDynamicPrintStyle');
-    if (!printStyle) {
-      printStyle = document.createElement('style');
-      printStyle.id = 'saleBillDynamicPrintStyle';
-      document.head.appendChild(printStyle);
-    }
-
-    if (tpl === 'a4') {
-      printStyle.innerHTML = `@page { size: A4 portrait; margin: 0; }`;
-    } else {
-      printStyle.innerHTML = `@page { size: auto; margin: 0; }`;
-    }
+    // Clean up any legacy injected style tags
+    const legacyStyle = document.getElementById('saleBillDynamicPrintStyle');
+    if (legacyStyle) legacyStyle.remove();
 
     let contentHtml = retEl.receiptArea ? retEl.receiptArea.innerHTML : '';
     if (!contentHtml || !contentHtml.trim()) {
@@ -6662,7 +6759,7 @@
 
     document.body.classList.add('printing-return-bill');
 
-    printIsolatedHtml(contentHtml, { template: tpl, paperWidth: width });
+    printIsolatedHtml(contentHtml, { template: tpl, paperWidth: width, title: 'Sale Return' });
 
     const cleanup = () => {
       document.body.classList.remove('printing-return-bill');
@@ -7059,15 +7156,30 @@
     const remInput = document.getElementById('returnRemarksInput');
     if (remInput) remInput.value = ret.description || '';
 
-    // Reconstruct deduction from items vs totalAmount
-    let grossRefund = 0;
+    // Reconstruct items listPrice and discount fields if missing
+    let catalogGross = 0;
+    let totalDiscAmt = 0;
     returnState.items.forEach(it => {
-      grossRefund += Number(it.netAmount || 0);
+      const rate = Number(it.returnRate || 0);
+      if (!it.listPrice) it.listPrice = rate;
+      if (!it.discountType) it.discountType = 'percent';
+      if (it.discountValue === undefined) it.discountValue = 0;
+      if (it.discountPercent === undefined) it.discountPercent = 0;
+      if (it.discountAmount === undefined) it.discountAmount = 0;
+      if (it.netAmount === undefined) it.netAmount = Number(it.totalQty || 0) * rate;
+      catalogGross += (Number(it.listPrice || 0) * Number(it.totalQty || 0));
+      totalDiscAmt += Number(it.discountAmount || 0);
     });
+
     const savedTotal = Number(ret.totalAmount || 0);
-    const deduction = Math.max(0, Math.round((grossRefund - savedTotal) * 100) / 100);
+    const deduction = Math.max(0, Math.round((catalogGross - savedTotal) * 100) / 100);
     const discInput = document.getElementById('returnSpecialDeduction');
     if (discInput) discInput.value = deduction;
+    const discPctInput = document.getElementById('returnSpecialDiscountPercent');
+    if (discPctInput) {
+      const avgPct = catalogGross > 0 ? ((deduction / catalogGross) * 100) : 0;
+      discPctInput.value = avgPct > 0 ? (Number.isInteger(avgPct) ? avgPct : Number(avgPct.toFixed(2))) : 0;
+    }
 
     renderReturnItemsTable();
     updateReturnTotals();
@@ -7198,10 +7310,26 @@
       btnReturnF1.addEventListener('click', () => openProductLookupModal());
     }
 
-    // Special Deduction Input
-    const deductionInput = document.getElementById('returnSpecialDeduction');
-    if (deductionInput) {
-      deductionInput.addEventListener('input', updateReturnTotals);
+    // Special Deduction & Discount Inputs
+    const retSpecPct = document.getElementById('returnSpecialDiscountPercent');
+    const retSpecAmt = document.getElementById('returnSpecialDeduction');
+    if (retSpecPct) {
+      retSpecPct.addEventListener('input', (e) => {
+        const pct = Number(e.target.value) || 0;
+        applyReturnSpecialDiscountToCart(pct, true, 'percent');
+      });
+    }
+    if (retSpecAmt) {
+      retSpecAmt.addEventListener('input', (e) => {
+        let gross = 0;
+        returnState.items.forEach(it => {
+          const lp = Number(it.listPrice || it.returnRate || 0);
+          gross += (lp * Number(it.totalQty || 0));
+        });
+        const amt = Number(e.target.value) || 0;
+        const pct = gross > 0 ? (amt / gross) * 100 : 0;
+        applyReturnSpecialDiscountToCart(pct, true, 'amount');
+      });
     }
 
     // Product Selection dropdown
@@ -7533,6 +7661,10 @@
     removeItem: removeSaleItem,
     removeReturnItem,
     adjustReturnCartItemQty,
+    changeReturnItemDisc,
+    toggleReturnItemDiscType,
+    applyReturnSpecialDiscountToCart,
+    syncReturnSpecialDiscountInputsFromCart,
     setReturnItemCondition,
     updateReturnItemRate,
     setReturnItemQty,

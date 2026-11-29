@@ -798,13 +798,14 @@
 }
 
 @media print {
-  body * {
+  body.printing-accounts * {
     visibility: hidden !important;
   }
-  #accountsPrintArea, #accountsPrintArea * {
+  body.printing-accounts #accountsPrintArea,
+  body.printing-accounts #accountsPrintArea * {
     visibility: visible !important;
   }
-  #accountsPrintArea {
+  body.printing-accounts #accountsPrintArea {
     display: block !important;
     position: absolute;
     left: 0;

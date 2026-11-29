@@ -1215,6 +1215,25 @@
       status
     };
 
+    // Duplicate party validation
+    const cleanName = name.trim().toLowerCase();
+    const cleanPhone = (phone || '').trim();
+    const existingParty = (state.parties || []).find(p => {
+      if (id && p.id === id) return false;
+      const pName = (p.name || '').trim().toLowerCase();
+      if (pName && pName === cleanName) return true;
+      if (cleanPhone && p.phone && p.phone.trim() === cleanPhone && cleanPhone.length > 5) return true;
+      return false;
+    });
+
+    if (existingParty) {
+      const isSameName = (existingParty.name || '').trim().toLowerCase() === cleanName;
+      const msg = isSameName
+        ? `A party named "${existingParty.name}" already exists (${existingParty.partyTypeName || 'Party'}). Do you still want to save another party with this name?`
+        : `A party with phone "${cleanPhone}" already exists (${existingParty.name}). Do you still want to proceed?`;
+      if (!confirm(msg)) return;
+    }
+
     try {
       if (id) {
         partyData.id = id;

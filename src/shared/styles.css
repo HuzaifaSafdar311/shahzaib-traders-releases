@@ -3800,27 +3800,24 @@ th.col-hist-action, td.col-hist-action { text-align: center !important; }
   body * {
     visibility: hidden;
   }
-  .no-print {
+  .no-print,
+  #modalViewInvoice.hidden,
+  .modal-overlay.hidden {
     display: none !important;
+    visibility: hidden !important;
   }
-  #modalViewInvoice,
-  #modalViewInvoice .modal-card,
-  #modalViewInvoice .receipt-scroll-container,
+  #modalViewInvoice:not(.hidden),
+  #modalViewInvoice:not(.hidden) .modal-card,
+  #modalViewInvoice:not(.hidden) .receipt-scroll-container,
   #printableInvoiceSheet,
   #printableInvoiceSheet *,
   #receiptPageView,
   #receiptPageView .receipt-page-container,
   #receiptPageSheet,
-  #receiptPageSheet *,
-  .invoice-container,
-  .invoice-container *,
-  .sale-doc-thermal,
-  .sale-doc-thermal *,
-  .invoice-a4,
-  .invoice-a4 * {
+  #receiptPageSheet * {
     visibility: visible !important;
   }
-  #modalViewInvoice {
+  #modalViewInvoice:not(.hidden) {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -3828,7 +3825,7 @@ th.col-hist-action, td.col-hist-action { text-align: center !important; }
     background: none !important;
     padding: 0 !important;
   }
-  #modalViewInvoice .modal-card {
+  #modalViewInvoice:not(.hidden) .modal-card {
     box-shadow: none !important;
     border: none !important;
     width: 100% !important;

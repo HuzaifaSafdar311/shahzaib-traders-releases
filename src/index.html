@@ -462,6 +462,17 @@
                                     </svg>
                                     <span>Print</span>
                                 </button>
+                                <button type="button" id="btnPurDelete" class="btn btn-sm btn-outline-danger pur-top-print-btn"
+                                    title="Delete Current Purchase Voucher" style="color: #dc2626; border-color: #fecaca; background: #fff;">
+                                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                                        stroke-width="2" style="vertical-align:middle;margin-right:4px;">
+                                        <polyline points="3 6 5 6 21 6"></polyline>
+                                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                        <line x1="10" y1="11" x2="10" y2="17"></line>
+                                        <line x1="14" y1="11" x2="14" y2="17"></line>
+                                    </svg>
+                                    <span>Delete</span>
+                                </button>
                                 <button type="button" id="btnOpenAddPurchase" style="display:none;"></button>
                             </div>
                         </div>
@@ -511,6 +522,15 @@
                                         <input type="date" id="purEntryDate" class="form-control font-num">
                                     </div>
 
+                                    <!-- Payment Mode (Credit / Cash) -->
+                                    <div class="pur-cell pur-cell-mode">
+                                        <label>Payment Mode</label>
+                                        <select id="purPaymentType" class="form-control font-bold">
+                                            <option value="Credit" selected>Credit (Add to Party)</option>
+                                            <option value="Cash">Cash (No Party Credit)</option>
+                                        </select>
+                                    </div>
+
                                     <!-- Add Item Button (Aligned right in the same row) -->
                                     <div class="pur-cell pur-cell-toggle">
                                         <button type="button" id="btnToggleAddItem" class="pur-item-tab-btn"
@@ -534,6 +554,7 @@
                                     <!-- Hidden backward compatibility mode IDs -->
                                     <div style="display: none !important;">
                                         <button type="button" id="btnPurModeDirect"></button>
+                                        <button type="button" id="btnPurModeList"></button>
                                         <div id="purListDiscFormulaBadge"></div>
                                         <input type="number" id="pieBonus" value="0">
                                         <input type="number" id="pieTradeOffer" value="0.00">
@@ -850,7 +871,6 @@
                                 <button type="button" id="btnPurNext"></button>
                                 <button type="button" id="btnPurLast"></button>
                                 <button type="button" id="btnPurRefresh"></button>
-                                <button type="button" id="btnPurDelete"></button>
                             </div>
 
                         </div><!-- /purchaseEntryPage -->
@@ -2163,20 +2183,21 @@
                                 </div>
                             </div>
                             <div class="voucher-table-scroll" style="flex: 1 1 0; min-height: 0; overflow-y: auto; height: 100%;">
-                                <table class="data-table voucher-table gi-data-table pos-bill-table">
+                                <table class="data-table voucher-table gi-data-table pos-bill-table" style="width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important;">
                                     <thead>
                                         <tr>
-                                            <th style="width: 4%; text-align: center;">SR</th>
-                                            <th style="width: 8%; text-align: center;">CODE</th>
-                                            <th style="width: 20%; text-align: left; padding-left: 14px;">PRODUCT
+                                            <th style="width: 3.5%; text-align: center;">SR</th>
+                                            <th style="width: 6%; text-align: center;">CODE</th>
+                                            <th style="width: 24%; text-align: left; padding-left: 14px;">PRODUCT
                                                 DESCRIPTION</th>
-                                            <th style="width: 8%; text-align: center;">STOCK</th>
-                                            <th style="width: 13%; text-align: center;">CONDITION</th>
-                                            <th style="width: 12%; text-align: center;">RETURN RATE</th>
-                                            <th style="width: 12%; text-align: center;">RETURN QTY</th>
-                                            <th style="width: 18%; text-align: right; padding-right: 16px;">REFUND
+                                            <th style="width: 6%; text-align: center;">STOCK</th>
+                                            <th style="width: 11%; text-align: center;">CONDITION</th>
+                                            <th style="width: 10%; text-align: center;">RETURN RATE</th>
+                                            <th style="width: 10%; text-align: center;">RETURN QTY</th>
+                                            <th style="width: 9%; text-align: center;">DISCOUNT</th>
+                                            <th style="width: 16%; text-align: right; padding-right: 16px;">REFUND
                                                 AMOUNT</th>
-                                            <th style="width: 5%; text-align: center;">ACTION</th>
+                                            <th style="width: 4.5%; text-align: center;">ACTION</th>
                                         </tr>
                                     </thead>
                                     <tbody id="returnItemsTableBody"></tbody>
@@ -2257,12 +2278,22 @@
                                     </div>
                                     <div
                                         style="display: flex; justify-content: space-between; align-items: center; font-size: 12.5px;">
-                                        <span style="color: #64748b; font-weight: 600;">Deduction / Fee:</span>
+                                        <span style="color: #64748b; font-weight: 600;">Special Discount:</span>
                                         <div style="display: inline-flex; align-items: center; gap: 4px;">
+                                            <div style="position: relative; display: inline-flex; align-items: center;">
+                                                <input type="number" id="returnSpecialDiscountPercent"
+                                                    class="form-control form-control-sm font-num text-right" min="0"
+                                                    max="100" step="0.1" value="0" placeholder="0"
+                                                    style="width: 52px; height: 28px; font-weight: 700; padding-right: 14px;"
+                                                    title="Discount / Deduction Percentage (%)">
+                                                <span
+                                                    style="position: absolute; right: 3px; font-size: 10px; font-weight: 700; color: #64748b; pointer-events: none;">%</span>
+                                            </div>
                                             <span style="font-size: 11px; color: #94a3b8;">- Rs</span>
                                             <input type="number" id="returnSpecialDeduction"
                                                 class="form-control form-control-sm font-num text-right" min="0"
-                                                step="1" value="0" style="width: 85px; height: 28px; font-weight: 700;">
+                                                step="1" value="0" style="width: 80px; height: 28px; font-weight: 700;"
+                                                title="Discount / Deduction Amount in Rupees (Rs)">
                                         </div>
                                     </div>
                                     <div
@@ -4101,14 +4132,15 @@
                     </div>
 
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label
-                            style="font-size: 0.78rem; font-weight: 700; color: #475569; display: block; margin-bottom: 4px;">Profit
-                            Margin</label>
-                        <div
-                            style="padding: 7px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; display: flex; align-items: center; justify-content: space-between; height: 35px; box-sizing: border-box;">
-                            <span style="font-size: 0.75rem; color: #065f46; font-weight: 600;">Margin</span>
-                            <span id="cspMarginBadge" class="font-num"
-                                style="font-weight: 800; color: #047857; font-size: 0.92rem;">0.0%</span>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <label for="cspMarginInput" style="font-size: 0.78rem; font-weight: 700; color: #475569; margin: 0;">Profit Margin (%)</label>
+                            <span id="cspMarginBadge" class="font-num" style="font-size: 10.5px; font-weight: 700; color: #047857;">0.0%</span>
+                        </div>
+                        <div style="position: relative;">
+                            <input type="number" id="cspMarginInput" class="form-control font-num" step="0.1" min="-100"
+                                style="padding-right: 28px; font-weight: 700; text-align: right; color: #047857; background: #ecfdf5; border-color: #a7f3d0;"
+                                placeholder="0.0">
+                            <span style="position: absolute; right: 10px; top: 8px; font-size: 0.78rem; color: #065f46; font-weight: 700;">%</span>
                         </div>
                     </div>
                 </div>
@@ -5118,14 +5150,14 @@
     <!-- MODAL: Purchase History & Bills List                     -->
     <!-- ======================================================== -->
     <div id="modalPurchaseHistory" class="modal-overlay hidden">
-        <div class="modal-card modal-card-xl" style="width: 980px; max-width: 95vw;">
-            <div class="modal-header">
+        <div class="modal-card modal-card-xl" style="width: 980px; max-width: 95vw; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden;">
+            <div class="modal-header" style="flex-shrink: 0;">
                 <h2 class="modal-title">📦 Purchase Invoices & History</h2>
                 <button type="button" id="btnClosePurchaseHistory" class="modal-close-btn">&times;</button>
             </div>
-            <div class="modal-body" style="padding: 16px 20px;">
+            <div class="modal-body" style="padding: 16px 20px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;">
                 <div
-                    style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+                    style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px; flex-shrink: 0;">
                     <div style="display: flex; align-items: center; gap: 10px;">
                         <span id="histDateBadge" class="badge-price-pill bg-primary-pill font-num"
                             style="padding: 4px 10px; font-weight: 600;">All Purchases</span>
@@ -5142,7 +5174,7 @@
                     </div>
                 </div>
 
-                <div class="table-container pur-history-table-container" style="max-height: 420px; overflow-y: auto !important; overflow-x: auto;">
+                <div class="table-container pur-history-table-container" style="flex: 1 1 auto; min-height: 180px; overflow-y: auto !important; overflow-x: auto;">
                     <table class="data-table gi-data-table">
                         <thead style="position: sticky; top: 0; z-index: 3; background: #f8fafc;">
                             <tr>

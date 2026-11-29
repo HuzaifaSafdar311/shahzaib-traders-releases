@@ -294,6 +294,23 @@ function runAdditiveMigrations(db, dbPath) {
       console.warn('Could not update PRAGMA user_version to 6:', e.message);
     }
   }
+
+  // Version 7: purchases.paymentType (Credit | Cash)
+  if (currentVersion < 7) {
+    try {
+      if (!tableHasColumn(db, 'purchases', 'paymentType')) {
+        db.exec("ALTER TABLE purchases ADD COLUMN paymentType TEXT DEFAULT 'Credit';");
+      }
+    } catch (e) {
+      console.warn('Migration v7 (purchases.paymentType) note:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 7;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 7:', e.message);
+    }
+  }
 }
 
 function initDatabase(dbPath) {
@@ -413,6 +430,7 @@ function initDatabase(dbPath) {
         receivable REAL DEFAULT 0,
         contactPerson TEXT DEFAULT '',
         dueDate TEXT DEFAULT '',
+        paymentType TEXT DEFAULT 'Credit',
         totalAmount REAL DEFAULT 0,
         discount REAL DEFAULT 0,
         freightDisc REAL DEFAULT 0,
@@ -809,18 +827,17 @@ function saveProduct(p) {
       code = getNextProductCode();
     } else {
       const codeTaken = isJsonFallback
-        ? jsonData.products.some(pr => pr.code === code)
-        : dbInstance.prepare('SELECT id FROM products WHERE code = ?').get(code);
+        ? jsonData.products.some(pr => String(pr.code || '').trim().toLowerCase() === code.toLowerCase())
+        : dbInstance.prepare('SELECT id FROM products WHERE LOWER(TRIM(code)) = ?').get(code.toLowerCase());
       if (codeTaken) {
-        // Auto-assign next code to prevent destructive overwrite of existing products
-        code = getNextProductCode();
+        throw new Error(`Product Code [${code}] is already in use by another product! Please assign a unique code.`);
       }
     }
   } else {
     if (code) {
       const codeCollision = isJsonFallback
-        ? jsonData.products.some(pr => pr.code === code && pr.id !== id)
-        : dbInstance.prepare('SELECT id FROM products WHERE code = ? AND id != ?').get(code, id);
+        ? jsonData.products.some(pr => String(pr.code || '').trim().toLowerCase() === code.toLowerCase() && pr.id !== id)
+        : dbInstance.prepare('SELECT id FROM products WHERE LOWER(TRIM(code)) = ? AND id != ?').get(code.toLowerCase(), id);
       if (codeCollision) {
         throw new Error(`Product Code [${code}] is already in use by another product! Please assign a unique code.`);
       }
@@ -1109,6 +1126,7 @@ function isRegisteredPartyJson(partyId) {
 function savePurchase(purchaseData, items = []) {
   const id = purchaseData.id || `pur-${Date.now()}`;
   const voucherNo = String(purchaseData.voucherNo || '').trim() || getNextPurchaseVoucherNo();
+  const paymentType = String(purchaseData.paymentType || 'Credit').toLowerCase() === 'cash' ? 'Cash' : 'Credit';
   const now = new Date().toISOString();
   const itemsJson = JSON.stringify(items);
 
@@ -1126,6 +1144,7 @@ function savePurchase(purchaseData, items = []) {
       receivable: Number(purchaseData.receivable) || 0,
       contactPerson: purchaseData.contactPerson || '',
       dueDate: purchaseData.dueDate || '',
+      paymentType,
       totalAmount: Number(purchaseData.totalAmount) || 0,
       discount: Number(purchaseData.discount) || 0,
       freightDisc: Number(purchaseData.freightDisc) || 0,
@@ -1139,10 +1158,12 @@ function savePurchase(purchaseData, items = []) {
 
     let oldGrandTotal = 0;
     let oldPartyId = '';
+    let oldPaymentType = 'Credit';
     if (pIdx !== -1) {
       const oldPur = jsonData.purchases[pIdx];
       oldGrandTotal = Number(oldPur.grandTotal) || 0;
       oldPartyId = oldPur.partyId || '';
+      oldPaymentType = String(oldPur.paymentType || 'Credit').toLowerCase() === 'cash' ? 'Cash' : 'Credit';
       const oldItems = jsonData.purchase_items.filter(pi => pi.purchaseId === oldPur.id);
       for (const oldIt of oldItems) {
         const prod = jsonData.products.find(p => p.code === oldIt.productCode || p.id === oldIt.productId);
@@ -1250,22 +1271,24 @@ function savePurchase(purchaseData, items = []) {
 
     saveJsonData();
     const isRegParty = isRegisteredPartyJson(purchaseData.partyId);
+    const oldCreditAmt = (oldPaymentType === 'Cash') ? 0 : oldGrandTotal;
+    const newCreditAmt = (paymentType === 'Cash') ? 0 : (Number(purchaseData.grandTotal) || 0);
     if (pIdx !== -1) {
       if (oldPartyId === purchaseData.partyId) {
-        const delta = (Number(purchaseData.grandTotal) || 0) - oldGrandTotal;
+        const delta = newCreditAmt - oldCreditAmt;
         if (delta !== 0 && isRegParty) {
           generalInfoDb.updatePartyBalance(purchaseData.partyId, delta);
         }
       } else {
-        if (isRegisteredPartyJson(oldPartyId) && oldGrandTotal > 0) {
-          generalInfoDb.updatePartyBalance(oldPartyId, -oldGrandTotal);
+        if (isRegisteredPartyJson(oldPartyId) && oldCreditAmt > 0) {
+          generalInfoDb.updatePartyBalance(oldPartyId, -oldCreditAmt);
         }
-        if (isRegParty && (Number(purchaseData.grandTotal) || 0) > 0) {
-          generalInfoDb.updatePartyBalance(purchaseData.partyId, Number(purchaseData.grandTotal));
+        if (isRegParty && newCreditAmt > 0) {
+          generalInfoDb.updatePartyBalance(purchaseData.partyId, newCreditAmt);
         }
       }
-    } else if (isRegParty && Number(purchaseData.grandTotal) > 0) {
-      generalInfoDb.updatePartyBalance(purchaseData.partyId, Number(purchaseData.grandTotal));
+    } else if (isRegParty && newCreditAmt > 0) {
+      generalInfoDb.updatePartyBalance(purchaseData.partyId, newCreditAmt);
     }
     return { success: true, id, voucherNo };
   }
@@ -1274,10 +1297,12 @@ function savePurchase(purchaseData, items = []) {
   try {
     let oldGrandTotal = 0;
     let oldPartyId = '';
-    const existing = dbInstance.prepare('SELECT id, grandTotal, partyId FROM purchases WHERE id = ? OR voucherNo = ?').get(id, voucherNo);
+    let oldPaymentType = 'Credit';
+    const existing = dbInstance.prepare('SELECT id, grandTotal, partyId, paymentType FROM purchases WHERE id = ? OR voucherNo = ?').get(id, voucherNo);
     if (existing) {
       oldGrandTotal = Number(existing.grandTotal) || 0;
       oldPartyId = existing.partyId || '';
+      oldPaymentType = String(existing.paymentType || 'Credit').toLowerCase() === 'cash' ? 'Cash' : 'Credit';
       const oldItems = dbInstance.prepare('SELECT productCode, productId, packQty, unitQty, bonus, packSize FROM purchase_items WHERE purchaseId = ?').all(existing.id);
       for (const oldIt of oldItems) {
         let packSize = Number(oldIt.packSize) || 0;
@@ -1295,14 +1320,14 @@ function savePurchase(purchaseData, items = []) {
       const stmt = dbInstance.prepare(`
         UPDATE purchases SET
           voucherNo = ?, manualNo = ?, entryDate = ?, partyId = ?, partyTitle = ?,
-          description = ?, storeTitle = ?, receivable = ?, contactPerson = ?, dueDate = ?,
+          description = ?, storeTitle = ?, receivable = ?, contactPerson = ?, dueDate = ?, paymentType = ?,
           totalAmount = ?, discount = ?, freightDisc = ?, freightExpn = ?, salesTax = ?,
           extraCharges = ?, grandTotal = ?, itemsJson = ?
         WHERE id = ?
       `);
       stmt.run(
         voucherNo, purchaseData.manualNo || '', purchaseData.entryDate || '', purchaseData.partyId || '', purchaseData.partyTitle || '',
-        purchaseData.description || '', purchaseData.storeTitle || 'Store', Number(purchaseData.receivable) || 0, purchaseData.contactPerson || '', purchaseData.dueDate || '',
+        purchaseData.description || '', purchaseData.storeTitle || 'Store', Number(purchaseData.receivable) || 0, purchaseData.contactPerson || '', purchaseData.dueDate || '', paymentType,
         Number(purchaseData.totalAmount) || 0, Number(purchaseData.discount) || 0, Number(purchaseData.freightDisc) || 0, Number(purchaseData.freightExpn) || 0, Number(purchaseData.salesTax) || 0,
         Number(purchaseData.extraCharges) || 0, Number(purchaseData.grandTotal) || 0, itemsJson,
         existing.id
@@ -1312,19 +1337,19 @@ function savePurchase(purchaseData, items = []) {
       const stmt = dbInstance.prepare(`
         INSERT INTO purchases (
           id, voucherNo, manualNo, entryDate, partyId, partyTitle,
-          description, storeTitle, receivable, contactPerson, dueDate,
+          description, storeTitle, receivable, contactPerson, dueDate, paymentType,
           totalAmount, discount, freightDisc, freightExpn, salesTax,
           extraCharges, grandTotal, itemsJson, createdAt
         ) VALUES (
           ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?
         )
       `);
       stmt.run(
         id, voucherNo, purchaseData.manualNo || '', purchaseData.entryDate || '', purchaseData.partyId || '', purchaseData.partyTitle || '',
-        purchaseData.description || '', purchaseData.storeTitle || 'Store', Number(purchaseData.receivable) || 0, purchaseData.contactPerson || '', purchaseData.dueDate || '',
+        purchaseData.description || '', purchaseData.storeTitle || 'Store', Number(purchaseData.receivable) || 0, purchaseData.contactPerson || '', purchaseData.dueDate || '', paymentType,
         Number(purchaseData.totalAmount) || 0, Number(purchaseData.discount) || 0, Number(purchaseData.freightDisc) || 0, Number(purchaseData.freightExpn) || 0, Number(purchaseData.salesTax) || 0,
         Number(purchaseData.extraCharges) || 0, Number(purchaseData.grandTotal) || 0, itemsJson, now
       );
@@ -1463,22 +1488,24 @@ function savePurchase(purchaseData, items = []) {
     }
 
     const isRegPartySql = isRegisteredPartySql(purchaseData.partyId);
+    const oldCreditAmtSql = (oldPaymentType === 'Cash') ? 0 : oldGrandTotal;
+    const newCreditAmtSql = (paymentType === 'Cash') ? 0 : (Number(purchaseData.grandTotal) || 0);
     if (existing) {
       if (oldPartyId === purchaseData.partyId) {
-        const delta = (Number(purchaseData.grandTotal) || 0) - oldGrandTotal;
+        const delta = newCreditAmtSql - oldCreditAmtSql;
         if (delta !== 0 && isRegPartySql) {
           generalInfoDb.updatePartyBalance(purchaseData.partyId, delta);
         }
       } else {
-        if (isRegisteredPartySql(oldPartyId) && oldGrandTotal > 0) {
-          generalInfoDb.updatePartyBalance(oldPartyId, -oldGrandTotal);
+        if (isRegisteredPartySql(oldPartyId) && oldCreditAmtSql > 0) {
+          generalInfoDb.updatePartyBalance(oldPartyId, -oldCreditAmtSql);
         }
-        if (isRegPartySql && (Number(purchaseData.grandTotal) || 0) > 0) {
-          generalInfoDb.updatePartyBalance(purchaseData.partyId, Number(purchaseData.grandTotal));
+        if (isRegPartySql && newCreditAmtSql > 0) {
+          generalInfoDb.updatePartyBalance(purchaseData.partyId, newCreditAmtSql);
         }
       }
-    } else if (isRegPartySql && Number(purchaseData.grandTotal) > 0) {
-      generalInfoDb.updatePartyBalance(purchaseData.partyId, Number(purchaseData.grandTotal));
+    } else if (isRegPartySql && newCreditAmtSql > 0) {
+      generalInfoDb.updatePartyBalance(purchaseData.partyId, newCreditAmtSql);
     }
 
     dbInstance.exec('COMMIT;');
@@ -1495,7 +1522,8 @@ function deletePurchase(id) {
     const p = jsonData.purchases.find(pr => pr.id === id || pr.voucherNo === id);
     if (p) {
       const isRegParty = isRegisteredPartyJson(p.partyId);
-      if (isRegParty && Number(p.grandTotal) > 0) {
+      const wasCash = String(p.paymentType || 'Credit').toLowerCase() === 'cash';
+      if (isRegParty && !wasCash && Number(p.grandTotal) > 0) {
         generalInfoDb.updatePartyBalance(p.partyId, -Number(p.grandTotal));
       }
       const items = jsonData.purchase_items.filter(pi => pi.purchaseId === p.id);
@@ -1516,10 +1544,11 @@ function deletePurchase(id) {
   }
   dbInstance.exec('BEGIN TRANSACTION;');
   try {
-    const p = dbInstance.prepare('SELECT id, partyId, grandTotal FROM purchases WHERE id = ? OR voucherNo = ?').get(id, id);
+    const p = dbInstance.prepare('SELECT id, partyId, grandTotal, paymentType FROM purchases WHERE id = ? OR voucherNo = ?').get(id, id);
     if (p) {
       const isRegPartySql = isRegisteredPartySql(p.partyId);
-      if (isRegPartySql && Number(p.grandTotal) > 0) {
+      const wasCashSql = String(p.paymentType || 'Credit').toLowerCase() === 'cash';
+      if (isRegPartySql && !wasCashSql && Number(p.grandTotal) > 0) {
         generalInfoDb.updatePartyBalance(p.partyId, -Number(p.grandTotal));
       }
       const items = dbInstance.prepare('SELECT productCode, productId, packQty, unitQty, bonus, packSize FROM purchase_items WHERE purchaseId = ?').all(p.id);
@@ -2805,7 +2834,7 @@ function normalizeItemsForDupCheck(items) {
 }
 
 function checkDuplicate(params = {}) {
-  const { module, id, partyId, partyTitle, entryDate, manualNo, amount, netAmount, totalAmount, grandTotal, items, voucherType, chequeOrRefNo, remarks } = params;
+  const { module, id, partyId, partyTitle, entryDate, manualNo, amount, netAmount, totalAmount, grandTotal, items, voucherType, chequeOrRefNo, remarks, code, barcode, title, titleEng } = params;
   const matches = [];
 
   try {
@@ -2999,6 +3028,143 @@ function checkDuplicate(params = {}) {
               partyTitle: cand.partyTitle,
               voucherType: cand.voucherType,
               amount: Number(cand.amount) || 0
+            });
+          }
+        }
+      }
+    } else if (module === 'returns' || module === 'sales_returns') {
+      const targetAmount = Number(totalAmount !== undefined ? totalAmount : (netAmount !== undefined ? netAmount : amount)) || 0;
+      const cleanDate = String(entryDate || '').trim();
+      const cleanPartyId = String(partyId || '').trim();
+      const cleanPartyTitle = String(partyTitle || '').trim();
+      const cleanId = String(id || '').trim();
+      const incomingNorm = normalizeItemsForDupCheck(items);
+
+      if (dbInstance) {
+        const stmt = dbInstance.prepare(`
+          SELECT id, returnNo, entryDate, partyId, partyTitle, totalAmount, itemsJson
+          FROM sales_returns
+          WHERE entryDate = ?
+            AND (partyId = ? OR LOWER(TRIM(partyTitle)) = LOWER(TRIM(?)))
+            AND (? = '' OR id != ?)
+        `);
+        const candidates = stmt.all(cleanDate, cleanPartyId, cleanPartyTitle, cleanId, cleanId);
+
+        for (const cand of candidates) {
+          const candAmount = Number(cand.totalAmount) || 0;
+          const isSameAmount = Math.abs(candAmount - targetAmount) < 0.01;
+          let isSameItems = false;
+          if (incomingNorm) {
+            try {
+              const candItems = JSON.parse(cand.itemsJson || '[]');
+              const candNorm = normalizeItemsForDupCheck(candItems);
+              if (candNorm && candNorm === incomingNorm) {
+                isSameItems = true;
+              }
+            } catch (_) {}
+          }
+
+          if (isSameAmount || isSameItems) {
+            matches.push({
+              id: cand.id,
+              voucherNo: cand.returnNo,
+              entryDate: cand.entryDate,
+              partyTitle: cand.partyTitle,
+              amount: candAmount,
+              reason: isSameAmount && isSameItems ? 'Same refund amount and line items' : (isSameAmount ? 'Same refund total amount' : 'Identical returned line items')
+            });
+          }
+        }
+      } else if (isJsonFallback) {
+        const returnsList = Array.isArray(jsonData.sales_returns) ? jsonData.sales_returns : [];
+        for (const cand of returnsList) {
+          if (cleanId && String(cand.id || '') === cleanId) continue;
+          if (String(cand.entryDate || '').trim() !== cleanDate) continue;
+          const candPartyId = String(cand.partyId || '').trim();
+          const candPartyTitle = String(cand.partyTitle || '').trim().toLowerCase();
+          const matchesParty = (candPartyId === cleanPartyId) || (candPartyTitle && candPartyTitle === cleanPartyTitle.toLowerCase());
+          if (!matchesParty) continue;
+
+          const candAmount = Number(cand.totalAmount) || 0;
+          const isSameAmount = Math.abs(candAmount - targetAmount) < 0.01;
+          let isSameItems = false;
+          if (incomingNorm) {
+            const candItems = Array.isArray(cand.items) ? cand.items : (typeof cand.itemsJson === 'string' ? JSON.parse(cand.itemsJson || '[]') : []);
+            const candNorm = normalizeItemsForDupCheck(candItems);
+            if (candNorm && candNorm === incomingNorm) isSameItems = true;
+          }
+          if (isSameAmount || isSameItems) {
+            matches.push({
+              id: cand.id,
+              voucherNo: cand.returnNo,
+              entryDate: cand.entryDate,
+              partyTitle: cand.partyTitle,
+              amount: candAmount,
+              reason: isSameAmount && isSameItems ? 'Same refund amount and line items' : (isSameAmount ? 'Same refund total amount' : 'Identical returned line items')
+            });
+          }
+        }
+      }
+    } else if (module === 'products') {
+      const cleanId = String(id || '').trim();
+      const cleanCode = String(code || '').trim().toLowerCase();
+      const cleanBarcode = String(barcode || '').trim().toLowerCase();
+      const cleanTitle = String(title || titleEng || '').trim().toLowerCase();
+
+      if (dbInstance) {
+        const stmt = dbInstance.prepare(`
+          SELECT id, code, barcode, titleEng
+          FROM products
+          WHERE (? = '' OR id != ?)
+            AND (
+              (? != '' AND LOWER(TRIM(code)) = ?)
+              OR (? != '' AND LOWER(TRIM(barcode)) = ?)
+              OR (? != '' AND LOWER(TRIM(titleEng)) = ?)
+            )
+        `);
+        const rows = stmt.all(cleanId, cleanId, cleanCode, cleanCode, cleanBarcode, cleanBarcode, cleanTitle, cleanTitle);
+        for (const row of rows) {
+          let reason = '';
+          if (cleanCode && row.code && row.code.toLowerCase().trim() === cleanCode) {
+            reason = `Product code '${row.code}' is already used by '${row.titleEng}'`;
+          } else if (cleanBarcode && row.barcode && row.barcode.toLowerCase().trim() === cleanBarcode) {
+            reason = `Barcode '${row.barcode}' is already assigned to '${row.titleEng}'`;
+          } else if (cleanTitle && row.titleEng && row.titleEng.toLowerCase().trim() === cleanTitle) {
+            reason = `A product with title '${row.titleEng}' already exists (Code: ${row.code})`;
+          }
+
+          matches.push({
+            id: row.id,
+            code: row.code,
+            barcode: row.barcode,
+            title: row.titleEng,
+            reason
+          });
+        }
+      } else if (isJsonFallback) {
+        const prodList = Array.isArray(jsonData.products) ? jsonData.products : [];
+        for (const pr of prodList) {
+          if (cleanId && String(pr.id || '') === cleanId) continue;
+          const prCode = String(pr.code || '').trim().toLowerCase();
+          const prBarcode = String(pr.barcode || '').trim().toLowerCase();
+          const prTitle = String(pr.titleEng || pr.title || '').trim().toLowerCase();
+
+          let reason = '';
+          if (cleanCode && prCode && prCode === cleanCode) {
+            reason = `Product code '${pr.code}' is already used by '${pr.titleEng}'`;
+          } else if (cleanBarcode && prBarcode && prBarcode === cleanBarcode) {
+            reason = `Barcode '${pr.barcode}' is already assigned to '${pr.titleEng}'`;
+          } else if (cleanTitle && prTitle && prTitle === cleanTitle) {
+            reason = `A product with title '${pr.titleEng}' already exists (Code: ${pr.code})`;
+          }
+
+          if (reason) {
+            matches.push({
+              id: pr.id,
+              code: pr.code,
+              barcode: pr.barcode,
+              title: pr.titleEng,
+              reason
             });
           }
         }

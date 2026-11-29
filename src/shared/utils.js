@@ -737,3 +737,270 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// ========================================================
+// UNIFIED ISOLATED PRINT ENGINE (SHAHZAIB TRADERS)
+// Prevents document overlapping & thermal continuous paper spooling
+// ========================================================
+function printIsolatedHtml(htmlContent, options = {}) {
+  const { template = 'thermal', paperWidth = '80mm', title = 'Shahzaib Traders' } = options;
+  const isA4 = (template === 'a4');
+  const is58 = (paperWidth === '58mm' || template === '58mm');
+  const paperW = isA4 ? '210mm' : (is58 ? '58mm' : '80mm');
+
+  let iframe = document.getElementById('globalIsolatedPrintFrame');
+  if (!iframe) {
+    iframe = document.createElement('iframe');
+    iframe.id = 'globalIsolatedPrintFrame';
+    iframe.style.position = 'fixed';
+    iframe.style.top = '-9999px';
+    iframe.style.left = '-9999px';
+    iframe.style.width = isA4 ? '210mm' : paperW;
+    iframe.style.height = isA4 ? '297mm' : 'auto';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.zIndex = '-99999';
+    document.body.appendChild(iframe);
+  } else {
+    iframe.style.width = isA4 ? '210mm' : paperW;
+    iframe.style.height = isA4 ? '297mm' : 'auto';
+  }
+
+  const iframeDoc = iframe.contentWindow.document;
+  iframeDoc.open();
+
+  let pageRule = '';
+  let containerStyles = '';
+
+  if (isA4) {
+    pageRule = `@page { size: A4 portrait; margin: 0; }`;
+    containerStyles = `
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 210mm !important;
+        height: 297mm !important;
+        max-height: 297mm !important;
+        overflow: hidden !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .invoice-container, .invoice-container.invoice-a4, .acc-print-container.acc-print-a4 {
+        width: 210mm !important;
+        height: 297mm !important;
+        max-height: 297mm !important;
+        min-height: 297mm !important;
+        padding: 10mm 14mm 8mm 14mm !important;
+        box-sizing: border-box !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        page-break-after: avoid !important;
+        page-break-inside: avoid !important;
+        overflow: hidden !important;
+      }
+    `;
+  } else {
+    // Thermal continuous paper roll: clamp strictly to content height to prevent continuous roll feeding!
+    pageRule = `@page { size: ${is58 ? '58mm' : '80mm'} auto; margin: 0mm; }`;
+    containerStyles = `
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: ${is58 ? '58mm' : '80mm'} !important;
+        min-height: auto !important;
+        height: max-content !important;
+        max-height: max-content !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        overflow: hidden !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body * {
+        visibility: visible !important;
+        opacity: 1 !important;
+      }
+      .sale-doc-thermal, .thermal-slip-paper, .acc-thermal-slip, .acc-print-thermal-80mm, .acc-print-thermal-58mm {
+        width: ${is58 ? '48mm' : '74mm'} !important;
+        max-width: ${is58 ? '48mm' : '74mm'} !important;
+        min-width: ${is58 ? '48mm' : '74mm'} !important;
+        margin: 0 auto !important;
+        padding: 2mm 1mm 3mm 1mm !important;
+        box-shadow: none !important;
+        box-sizing: border-box !important;
+        page-break-after: avoid !important;
+        page-break-inside: avoid !important;
+        page-break-before: avoid !important;
+        break-after: avoid !important;
+        break-inside: avoid !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        overflow: hidden !important;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
+        font-size: ${is58 ? '9px' : '10.5px'} !important;
+        line-height: 1.25 !important;
+      }
+      .sale-doc-thermal *, .thermal-slip-paper *, .acc-thermal-slip * {
+        visibility: visible !important;
+        opacity: 1 !important;
+      }
+    `;
+  }
+
+  const baseTag = document.baseURI ? `<base href="${document.baseURI}">` : '';
+
+  iframeDoc.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  ${baseTag}
+  <title>${title}</title>
+  <link rel="stylesheet" href="shared/styles.css">
+  <link rel="stylesheet" href="sales/sales.css">
+  <link rel="stylesheet" href="accounts/accounts.css">
+  <style>
+    ${pageRule}
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    @media print {
+      html, body {
+        visibility: visible !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        opacity: 1 !important;
+      }
+      body, body * {
+        visibility: visible !important;
+        opacity: 1 !important;
+      }
+    }
+    @media screen {
+      html, body, body * {
+        visibility: visible !important;
+      }
+    }
+    /* Accounts Thermal Styles Standalone Support */
+    .acc-thermal-slip {
+      width: 100%;
+      box-sizing: border-box;
+      color: #000;
+      padding: 2px;
+      line-height: 1.3;
+    }
+    .acc-thermal-header {
+      text-align: center;
+      border-bottom: 1px dashed #000;
+      padding-bottom: 4px;
+      margin-bottom: 5px;
+    }
+    .acc-thermal-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .acc-thermal-row {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 3px;
+      font-size: 11px;
+    }
+    .acc-thermal-total {
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 4px 0;
+      margin: 6px 0;
+    }
+    .acc-thermal-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+      margin: 4px 0;
+    }
+    .acc-thermal-table th {
+      border-bottom: 1px solid #000;
+      padding: 2px;
+      text-align: left;
+    }
+    .acc-thermal-table td {
+      padding: 2px;
+    }
+    .acc-thermal-desc {
+      max-width: 90px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .acc-thermal-closing {
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    ${containerStyles}
+  </style>
+</head>
+<body>
+  ${htmlContent}
+</body>
+</html>`);
+  iframeDoc.close();
+
+  let hasTriggered = false;
+  const triggerPrint = () => {
+    if (hasTriggered) return;
+    hasTriggered = true;
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (err) {
+        console.error('Isolated print encountered error:', err);
+        if (typeof window.showToast === 'function') {
+          window.showToast('Printing error: ' + (err.message || 'Printer not responding'), 'error');
+        }
+      }
+    }, 120);
+  };
+
+  // Wait for images if any
+  const imgs = iframeDoc.querySelectorAll('img');
+  if (imgs.length > 0) {
+    let loaded = 0;
+    const onDone = () => {
+      loaded++;
+      if (loaded >= imgs.length) {
+        triggerPrint();
+      }
+    };
+    imgs.forEach(img => {
+      if (img.complete) {
+        loaded++;
+      } else {
+        img.addEventListener('load', onDone, { once: true });
+        img.addEventListener('error', onDone, { once: true });
+      }
+    });
+    if (loaded >= imgs.length) {
+      triggerPrint();
+    } else {
+      setTimeout(triggerPrint, 350);
+    }
+  } else {
+    setTimeout(triggerPrint, 120);
+  }
+}
+window.printIsolatedHtml = printIsolatedHtml;
+
+

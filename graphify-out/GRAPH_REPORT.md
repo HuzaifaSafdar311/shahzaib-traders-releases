@@ -1,17 +1,17 @@
-# Graph Report - shahzaib-traders-releases  (2026-11-10)
+# Graph Report - shahzaib-traders-releases  (2026-11-25)
 
 ## Corpus Check
-- 21 files · ~132,650 words
+- 25 files · ~143,937 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 12 file(s) not represented in the graph (top: .css 10, .example 1, (none) 1)
 
 ## Summary
-- 684 nodes · 1506 edges · 41 communities (35 shown, 6 thin omitted)
-- Extraction: 80% EXTRACTED · 20% INFERRED · 0% AMBIGUOUS · INFERRED: 298 edges (avg confidence: 0.85)
+- 705 nodes · 1597 edges · 42 communities (35 shown, 7 thin omitted)
+- Extraction: 81% EXTRACTED · 19% INFERRED · 0% AMBIGUOUS · INFERRED: 303 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `69b65e53`
+- Built from commit: `2c06d621`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -29,27 +29,27 @@
 - Shared Utilities & DOM Helpers
 - Export & File System Operations
 - Purchase Bill Calculation & Line Items
-- Cart Item Pricing & Discounts
-- Trade Features & Claims Database
 - resetVoucher
+- Trade Features & Claims Database
+- bindEvents
 - Electron Builder Configuration
-- Sales History & Filter Controls
+- updateVoucherTotals
 - Project Metadata & Core Dependencies
 - Main Electron Process & Window Lifecycle
 - initReturnModule
 - Application Settings & Database Stats
 - Renderer Root & Auto-Updater UI
-- addCurrentItem
+- initPosCatalog
+- renderReturnItemsTable
 - Accounts & Financial Vouchers Database
 - User Authentication & PIN Pad Login
 - Category & Subcategory Management
-- Product Table Rendering & Dialogs
+- showAlert
 - Purchase Product Search & Line Math
 - Product Master Form & Info Loading
 - Development & Build Tooling
 - ERP Navigation & Tab Layout Views
 - NPM Build & Execution Scripts
-- Repository VCS Configuration
 - Authentication & App Shell Views
 - Circle Brand Logo Badge
 - Full Brand Logo Badge
@@ -59,13 +59,13 @@
 
 ## God Nodes (most connected - your core abstractions)
 1. `bindEvents()` - 31 edges
-2. `saveJsonData()` - 24 edges
+2. `initPosCatalog()` - 24 edges
 3. `updateVoucherTotals()` - 24 edges
-4. `initPosCatalog()` - 23 edges
-5. `renderItemsTable()` - 23 edges
-6. `setupEventListeners()` - 23 edges
-7. `checkpoint()` - 22 edges
-8. `initReturnModule()` - 22 edges
+4. `initReturnModule()` - 24 edges
+5. `saveJsonData()` - 24 edges
+6. `renderItemsTable()` - 23 edges
+7. `setupEventListeners()` - 23 edges
+8. `checkpoint()` - 22 edges
 9. `toNum()` - 22 edges
 10. `bindEvents()` - 19 edges
 
@@ -85,7 +85,7 @@
 ## Hyperedges (group relationships)
 - **Core ERP Business Transaction & Ledger Accounting Flow** — src_index_sales_section, src_index_purchase_section, src_index_inventory_section, src_index_accounts_section [INFERRED 0.95]
 
-## Communities (41 total, 6 thin omitted)
+## Communities (42 total, 7 thin omitted)
 
 ### Community 0 - "Database & SQLite Storage Layer"
 Cohesion: 0.07
@@ -97,18 +97,18 @@ Nodes (37): closeAreaModal(), closeEditCompanyModal(), closePartyModal(), closeP
 
 ### Community 2 - "Inventory Price Adjustment Modal"
 Cohesion: 0.07
-Nodes (26): btnApplyChangePriceModal, btnCancelChangePriceModal, btnCloseChangePriceModal, btnOpenChangePriceModal, btnPurClearDate, btnToggleAddItem, btnToggleVoucherList, calcMarginFromRetail() (+18 more)
+Nodes (26): btnApplyChangePriceModal, btnCancelChangePriceModal, btnCloseChangePriceModal, btnOpenChangePriceModal, btnPurClearDate, btnPurF1, btnToggleAddItem, btnToggleVoucherList (+18 more)
 
 ### Community 3 - "Reports Engine & Analytics Calculations"
 Cohesion: 0.19
 Nodes (27): buildProductMaps(), generateBillWiseProfitReport(), generateBillWisePurchaseReport(), generateBillWiseSalesReport(), generateCashBookReport(), generateCategoryStockReport(), generateCPVReport(), generateCRVReport() (+19 more)
 
 ### Community 4 - "sales.js"
-Cohesion: 0.12
-Nodes (24): applySalesFilter(), changeSalesHistoryPage(), cleanInvoiceEmoji(), filterAndRenderModalHistory(), formatThermalDate(), formatThermalPrintDateTime(), getFilteredReturnProducts(), loadAllParties() (+16 more)
+Cohesion: 0.15
+Nodes (22): cleanInvoiceEmoji(), doPrintReturnBill(), filterAndRenderModalHistory(), formatThermalDate(), formatThermalPrintDateTime(), getFilteredReturnProducts(), getReturnPrintStudioValues(), onActivateReturn() (+14 more)
 
 ### Community 5 - "Accounts UI & Ledger Management"
-Cohesion: 0.22
+Cohesion: 0.21
 Nodes (28): bindEvents(), cacheDom(), closePartyHelpModal(), closePrintModal(), executeLedgerPrint(), filterAndRenderHelpParties(), handleDeleteVoucher(), handlePrintLedger() (+20 more)
 
 ### Community 6 - "Trade Estimates & Claims Workflow"
@@ -136,40 +136,40 @@ Cohesion: 0.16
 Nodes (18): { app, BrowserWindow, dialog, shell }, cleanText(), escapeHtml(), ExcelJS, exportCatalogPDF(), exportCSV(), exportExcel(), exportGenericReportCSV() (+10 more)
 
 ### Community 12 - "Purchase Bill Calculation & Line Items"
-Cohesion: 0.20
-Nodes (19): addPurchaseLineItem(), applyChangeSubstancePrice(), applyPurchaseDateFilter(), autoSaveCurrentPurchase(), calculatePurchaseBill(), changePurchaseSlipPage(), closeAddPurchaseModal(), closeChangeSubstancePriceModal() (+11 more)
+Cohesion: 0.22
+Nodes (18): addPurchaseLineItem(), applyChangeSubstancePrice(), autoSaveCurrentPurchase(), calculatePurchaseBill(), changePurchaseSlipPage(), closeAddPurchaseModal(), closeChangeSubstancePriceModal(), editPurchaseLineItem() (+10 more)
 
-### Community 13 - "Cart Item Pricing & Discounts"
-Cohesion: 0.16
-Nodes (29): addProductToCart(), adjustCartItemQty(), applyDiscountPercentToAll(), applySpecialDiscountToCart(), changeItemDisc(), changeItemDiscAmt(), changeItemQty(), changeItemRate() (+21 more)
+### Community 13 - "resetVoucher"
+Cohesion: 0.15
+Nodes (24): clearEntryFields(), convertEstimateToPaid(), editSale(), getPartyEntityLabel(), initElements(), initSalesModule(), initSubTabs(), loadAllParties() (+16 more)
 
 ### Community 14 - "Trade Features & Claims Database"
 Cohesion: 0.12
 Nodes (6): getNextClaimNo(), getNextEstimateNo(), getNextExpenseVoucherNo(), saveClaim(), saveEstimate(), saveExpense()
 
-### Community 15 - "resetVoucher"
-Cohesion: 0.23
-Nodes (12): initElements(), initSalesModule(), initSubTabs(), loadNextVoucherNo(), openAddSaleModal(), openHistoryModal(), populateCustomerDropdown(), populateCustomers() (+4 more)
+### Community 15 - "bindEvents"
+Cohesion: 0.17
+Nodes (22): applyRateChoice(), applySalesFilter(), bindEvents(), changeSalesHistoryPage(), closeAddSaleModal(), closeBillStatusModal(), doPrintSaleBill(), executeSaveSale() (+14 more)
 
 ### Community 16 - "Electron Builder Configuration"
 Cohesion: 0.11
 Nodes (18): build, appId, copyright, directories, extraResources, files, nsis, productName (+10 more)
 
-### Community 17 - "Sales History & Filter Controls"
-Cohesion: 0.20
-Nodes (19): applyRateChoice(), bindEvents(), closeAddSaleModal(), closeBillStatusModal(), convertEstimateToPaid(), doPrintSaleBill(), executeSaveSale(), getPartyEntityLabel() (+11 more)
+### Community 17 - "updateVoucherTotals"
+Cohesion: 0.21
+Nodes (21): addCurrentItem(), adjustCartItemQty(), applyDiscountPercentToAll(), applySpecialDiscountToCart(), changeItemDisc(), changeItemDiscAmt(), changeItemQty(), changeItemRate() (+13 more)
 
 ### Community 18 - "Project Metadata & Core Dependencies"
-Cohesion: 0.15
-Nodes (16): author, dependencies, dotenv@^18.0.7, electron-log@^5.4.4, electron-updater@^6.8.11, exceljs@^4.4.0, description, keywords (+8 more)
+Cohesion: 0.12
+Nodes (19): author, dependencies, dotenv@^18.0.7, electron-log@^5.4.4, electron-updater@^6.8.11, exceljs@^4.4.0, description, keywords (+11 more)
 
 ### Community 19 - "Main Electron Process & Window Lifecycle"
 Cohesion: 0.14
-Nodes (13): { app, BrowserWindow, ipcMain, dialog, shell }, { autoUpdater }, checkPinMatch(), createWindow(), crypto, dotenv, fs, getDbFilePath() (+5 more)
+Nodes (13): { app, BrowserWindow, ipcMain, dialog, shell, screen }, { autoUpdater }, checkPinMatch(), createWindow(), crypto, dotenv, fs, getDbFilePath() (+5 more)
 
 ### Community 20 - "initReturnModule"
-Cohesion: 0.11
-Nodes (35): addCurrentReturnItem(), addReturnProductToCart(), adjustReturnCartItemQty(), applyReturnsFilter(), closeAddReturnModal(), editReturn(), initReturnElements(), initReturnModule() (+27 more)
+Cohesion: 0.21
+Nodes (16): applyReturnsFilter(), closeAddReturnModal(), initReturnElements(), initReturnModule(), loadAndRenderReturnsTable(), loadNextReturnNo(), openAddReturnModal(), openReturnHistoryModal() (+8 more)
 
 ### Community 21 - "Application Settings & Database Stats"
 Cohesion: 0.33
@@ -179,9 +179,13 @@ Nodes (14): init(), initElements(), loadAllSettings(), loadDatabaseStats(), load
 Cohesion: 0.24
 Nodes (7): appEl, init(), initAutoUpdaterUI(), mainTabs, reloadFromDatabase(), switchTab(), updateBadges()
 
-### Community 23 - "addCurrentItem"
-Cohesion: 0.29
-Nodes (8): addCurrentItem(), clearEntryFields(), filterF1ModalProducts(), openProductLookupModal(), renderF1ModalProducts(), renderPosProductCatalog(), scrollF1SelectedIntoView(), setF1SelectedIndex()
+### Community 23 - "initPosCatalog"
+Cohesion: 0.27
+Nodes (12): addProductToCart(), closeProductLookupModal(), closeRateChoiceModal(), confirmRateChoice(), filterF1ModalProducts(), initPosCatalog(), openProductLookupModal(), openRateChoiceModal() (+4 more)
+
+### Community 24 - "renderReturnItemsTable"
+Cohesion: 0.27
+Nodes (20): addCurrentReturnItem(), addReturnProductToCart(), adjustReturnCartItemQty(), applyReturnSpecialDiscountToCart(), changeReturnItemDisc(), editReturn(), initReturnPosCatalog(), isSameCartProduct() (+12 more)
 
 ### Community 25 - "Accounts & Financial Vouchers Database"
 Cohesion: 0.33
@@ -192,20 +196,20 @@ Cohesion: 0.42
 Nodes (8): appendDigit(), clearError(), clearPin(), deleteDigit(), focusInput(), handlePinSubmit(), showError(), updatePinBoxes()
 
 ### Community 27 - "Category & Subcategory Management"
-Cohesion: 0.29
-Nodes (10): closeCategoryModal(), closeSubCategoryModal(), confirmDeleteCategory(), confirmDeleteSubCategory(), handleSaveCategory(), handleSaveSubCategory(), initProductInfoView(), renderProductCategories() (+2 more)
+Cohesion: 0.21
+Nodes (13): closeCategoryModal(), closeSubCategoryModal(), closeUnitModal(), confirmDeleteCategory(), confirmDeleteSubCategory(), confirmDeleteUnit(), handleSaveCategory(), handleSaveSubCategory() (+5 more)
 
-### Community 28 - "Product Table Rendering & Dialogs"
-Cohesion: 0.29
-Nodes (8): closeAddProductModal(), confirmDeleteProduct(), openAddSubCategory(), openChangeSubstancePriceModal(), renderProductsTable(), saveProductRecord(), showAlert(), updateCspMarginBadge()
+### Community 28 - "showAlert"
+Cohesion: 0.21
+Nodes (12): applyPurchaseDateFilter(), closeAddProductModal(), confirmDeletePurchaseVoucher(), openAddSubCategory(), openChangeSubstancePriceModal(), openPurchaseReceiptModal(), renderPurchaseA4Bill(), resetPurchaseForm() (+4 more)
 
 ### Community 29 - "Purchase Product Search & Line Math"
-Cohesion: 0.29
+Cohesion: 0.39
 Nodes (8): closeProductSearchModal(), initPurPricingModeEvents(), openProductSearchModal(), recalculatePurLineListMath(), renderF1ProductSearch(), selectProductForPurchase(), setPurLinePricingMode(), updateLineNetPreview()
 
 ### Community 30 - "Product Master Form & Info Loading"
-Cohesion: 0.36
-Nodes (8): loadProductRecord(), openAddProductModal(), openEditProductModal(), populateProductInfoDropdowns(), resetProductInfoForm(), updateProductPricingModeUI(), updateProductSubCategoryDropdown(), updateProductTopSubCategoryFilter()
+Cohesion: 0.25
+Nodes (11): confirmDeleteProduct(), initProductInfoView(), loadProductRecord(), openAddProductModal(), openEditProductModal(), populateProductInfoDropdowns(), renderProductsTable(), resetProductInfoForm() (+3 more)
 
 ### Community 31 - "Development & Build Tooling"
 Cohesion: 0.29
@@ -219,18 +223,14 @@ Nodes (5): Find Product Lookup Modal Dialog, Ledger & Accounts Management UI Vie
 Cohesion: 0.40
 Nodes (5): scripts, dist, pack, start, test
 
-### Community 34 - "Repository VCS Configuration"
-Cohesion: 0.67
-Nodes (3): repository, type, url
-
 ### Community 35 - "Authentication & App Shell Views"
 Cohesion: 0.67
 Nodes (3): Login View & Authentication Form, ERP Main Application Shell & Navbar, Startup Splash Screen
 
 ## Knowledge Gaps
 - **7 isolated node(s):** `Login View & Authentication Form`, `Startup Splash Screen`, `Visual Asset: circle-logo.png`, `Visual Asset: full-logo.png`, `Visual Asset: logo-mark.png` (+2 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 159 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 163 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **7 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
@@ -244,7 +244,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `Database & SQLite Storage Layer` be split into smaller, more focused modules?**
   _Cohesion score 0.07242063492063493 - nodes in this community are weakly interconnected._
 - **Why does `electron` connect `Development & Build Tooling` to `Main Electron Process & Window Lifecycle`, `Project Metadata & Core Dependencies`, `Export & File System Operations`?**
-  _High betweenness centrality (0.010) - this node is a cross-community bridge._
+  _High betweenness centrality (0.009) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `initPosCatalog()` (e.g. with `closeProductLookupModal()` and `closeRateChoiceModal()`) actually correct?**
   _`initPosCatalog()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `general-info.js` be split into smaller, more focused modules?**
