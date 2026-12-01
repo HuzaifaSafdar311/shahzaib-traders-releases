@@ -4273,6 +4273,20 @@
       }
 
       await selectCustomerEntity(targetParty.id);
+      if (sale.billStatus !== 'Estimated' && el.customerPrevBalance) {
+        const originalPrevBal = Number(sale.previousBalance || 0);
+        const formattedPrev = window.formatPKR ? window.formatPKR(originalPrevBal) : `Rs ${originalPrevBal.toFixed(2)}`;
+        if ('value' in el.customerPrevBalance) el.customerPrevBalance.value = formattedPrev;
+        el.customerPrevBalance.textContent = formattedPrev;
+        el.customerPrevBalance.dataset.rawBalance = originalPrevBal;
+        if (originalPrevBal > 0) {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-danger font-bold';
+        } else if (originalPrevBal < 0) {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-success font-bold';
+        } else {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-secondary';
+        }
+      }
       if (el.customerSelect) el.customerSelect.value = targetParty.id;
       if (el.customerName) el.customerName.value = targetParty.name || targetParty.partyTitle || sale.partyTitle || '';
       if (el.customerPhone) el.customerPhone.value = sale.customerPhone || targetParty.phone || targetParty.altPhone || '';
@@ -4403,6 +4417,20 @@
       }
 
       await selectCustomerEntity(targetParty.id);
+      if (sale.billStatus !== 'Estimated' && el.customerPrevBalance) {
+        const originalPrevBal = Number(sale.previousBalance || 0);
+        const formattedPrev = window.formatPKR ? window.formatPKR(originalPrevBal) : `Rs ${originalPrevBal.toFixed(2)}`;
+        if ('value' in el.customerPrevBalance) el.customerPrevBalance.value = formattedPrev;
+        el.customerPrevBalance.textContent = formattedPrev;
+        el.customerPrevBalance.dataset.rawBalance = originalPrevBal;
+        if (originalPrevBal > 0) {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-danger font-bold';
+        } else if (originalPrevBal < 0) {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-success font-bold';
+        } else {
+          el.customerPrevBalance.className = 'pos-bal-val font-num text-secondary';
+        }
+      }
       if (el.customerSelect) el.customerSelect.value = targetParty.id;
       if (el.customerName) el.customerName.value = targetParty.name || targetParty.partyTitle || sale.partyTitle || '';
       if (el.customerPhone) el.customerPhone.value = sale.customerPhone || targetParty.phone || targetParty.altPhone || '';
@@ -4773,12 +4801,13 @@
           return;
         }
 
+        const chosenQty = Math.max(1, parseInt(product._chosenQty, 10) || 1);
         if (currentSaleSubTab === 'return') {
-          addReturnProductToCart(product, 1);
+          addReturnProductToCart(product, chosenQty);
           selectReturnProduct(product, false);
         } else {
           const rateMode = product._chosenRateType || saleState.rateMode || 'retail';
-          addProductToCart(product, 1, rateMode, true);
+          addProductToCart(product, chosenQty, rateMode, true);
           selectProduct(product, false);
         }
       });

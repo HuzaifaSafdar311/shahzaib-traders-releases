@@ -4019,6 +4019,10 @@ function closeProductSearchModal() {
 if (window.findProductAPI?.onProductSelected) {
   window.findProductAPI.onProductSelected((p) => {
     if (!p) return;
+    const invView = document.getElementById('inventoryView');
+    const isInvActive = (invView && invView.classList.contains('active')) || (window.currentTab === 'inventory');
+    if (!isInvActive) return; // CRITICAL: Never intercept or steal products when user is in Sales or other views!
+
     const purView = document.getElementById('viewPurchase');
     const isPurVisible = purView && (purView.classList.contains('active') || (purView.offsetParent !== null && getComputedStyle(purView).display !== 'none'));
     const isPurchaseActive = (currentSubTab === 'purchase') || (window.currentSubTab === 'purchase') || isPurVisible || (inv.modalAddPurchase && !inv.modalAddPurchase.classList.contains('hidden'));
@@ -4028,19 +4032,16 @@ if (window.findProductAPI?.onProductSelected) {
         window.togglePurchaseItemDrawer(true);
       }
       selectProductForPurchase(p);
+      const chosenQty = Math.max(1, parseInt(p._chosenQty, 10) || 1);
+      if (inv.piePackQty) inv.piePackQty.value = chosenQty;
+      if (inv.pieUnitQty) inv.pieUnitQty.value = 0;
       addPurchaseLineItem(p);
-      if (window.showToast) window.showToast(`Added: ${p.titleEng || p.code}`, 'success');
+      if (window.showToast) window.showToast(`Added: ${p.titleEng || p.code}${chosenQty > 1 ? ` x${chosenQty}` : ''}`, 'success');
       return;
     }
 
-    const invView = document.getElementById('inventoryView');
-    const isInvActive = (invView && invView.classList.contains('active')) || (window.currentTab === 'inventory');
-    if (!isInvActive) return; // CRITICAL: Never intercept or steal products when user is in Sales or other views!
-
-    if (isInvActive) {
-      switchSubTab('product-info');
-      loadProductRecord(p);
-    }
+    switchSubTab('product-info');
+    loadProductRecord(p);
   });
 }
 
@@ -4072,11 +4073,16 @@ function renderF1ProductSearch() {
       <td>${window.escapeHtml(p.location || '-')}</td>
     `;
     tr.addEventListener('click', () => {
+      const salesView = document.getElementById('salesView');
+      const isSale = (window.currentTab === 'sale') || (salesView && salesView.classList.contains('active'));
       const purView = document.getElementById('viewPurchase');
       const isPurVisible = purView && (purView.classList.contains('active') || (purView.offsetParent !== null && getComputedStyle(purView).display !== 'none'));
       const isPur = (currentSubTab === 'purchase') || (window.currentSubTab === 'purchase') || isPurVisible || (inv.modalAddPurchase && !inv.modalAddPurchase.classList.contains('hidden'));
 
-      if (isPur) {
+      if (isSale && window.SalesModule?.addProductToCart) {
+        window.SalesModule.addProductToCart(p.id || p.code, 1);
+        if (window.SalesModule?.selectProduct) window.SalesModule.selectProduct(p, false);
+      } else if (isPur) {
         if (typeof window.togglePurchaseItemDrawer === 'function') {
           window.togglePurchaseItemDrawer(true);
         }
@@ -4084,15 +4090,8 @@ function renderF1ProductSearch() {
         addPurchaseLineItem(p);
         if (window.showToast) window.showToast(`Added: ${p.titleEng || p.code}`, 'success');
       } else {
-        const salesView = document.getElementById('salesView');
-        const isSale = (window.currentTab === 'sale') || (salesView && salesView.classList.contains('active'));
-        if (isSale && window.SalesModule?.addProductToCart) {
-          window.SalesModule.addProductToCart(p.id || p.code, 1);
-          if (window.SalesModule?.selectProduct) window.SalesModule.selectProduct(p, false);
-        } else {
-          switchSubTab('product-info');
-          loadProductRecord(p);
-        }
+        switchSubTab('product-info');
+        loadProductRecord(p);
       }
       closeProductSearchModal();
     });

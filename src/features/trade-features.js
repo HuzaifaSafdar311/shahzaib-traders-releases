@@ -164,9 +164,10 @@
           if (codeInput) codeInput.value = product.code || '';
           if (sel) sel.value = product.code || '';
           const r = Number(product.retailPrice || product.wholesalePrice || 0);
+          const chosenQty = Math.max(1, parseInt(product._chosenQty, 10) || 1);
           if (rateInput) rateInput.value = r;
-          if (qtyInput) qtyInput.value = 1;
-          if (lineAmt) lineAmt.value = formatMoney(r);
+          if (qtyInput) qtyInput.value = chosenQty;
+          if (lineAmt) lineAmt.value = formatMoney(r * chosenQty);
         }
       });
     }

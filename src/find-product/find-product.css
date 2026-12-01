@@ -245,7 +245,7 @@ html, body.find-product-window {
 
 .fp-data-table {
   width: 100%;
-  min-width: 780px !important;
+  min-width: 0 !important;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -271,22 +271,19 @@ html, body.find-product-window {
 
 /* Proportional, Balanced Column Widths for F1 Lookup */
 .col-f1-code {
-  width: 70px;
-  min-width: 70px;
-  max-width: 70px;
+  width: 64px;
   text-align: center !important;
 }
 
 .col-f1-title {
-  min-width: 180px;
+  width: auto;
+  min-width: 160px;
   text-align: left !important;
   word-break: break-word;
 }
 
 .col-f1-category {
-  width: 130px;
-  min-width: 120px;
-  max-width: 135px;
+  width: 118px;
   text-align: left !important;
   white-space: nowrap;
   overflow: hidden;
@@ -294,30 +291,24 @@ html, body.find-product-window {
 }
 
 .col-f1-stock {
-  width: 75px;
-  min-width: 70px;
-  max-width: 80px;
+  width: 68px;
   text-align: center !important;
 }
 
 .col-f1-retail {
-  width: 115px;
-  min-width: 105px;
-  max-width: 125px;
+  width: 102px;
   text-align: center !important;
 }
 
 .col-f1-wholesale {
-  width: 115px;
-  min-width: 105px;
-  max-width: 125px;
+  width: 108px;
   text-align: center !important;
 }
 
 .col-f1-actions {
-  width: 95px;
-  min-width: 90px;
-  max-width: 100px;
+  width: 136px;
+  padding-left: 8px !important;
+  padding-right: 10px !important;
   text-align: center !important;
 }
 
@@ -477,13 +468,42 @@ html, body.find-product-window {
   margin-top: 1px;
 }
 
-/* Action Buttons */
+/* Action Buttons & Row Qty */
+.f1-row-add-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.f1-qty-input {
+  width: 44px;
+  height: 28px;
+  padding: 0 4px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  user-select: text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.f1-qty-input:focus {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.18);
+}
+
 .btn-f1-add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 12px;
-  min-width: 65px;
+  padding: 5px 10px;
+  min-width: 60px;
   height: 28px;
   box-sizing: border-box;
   background: #0284c7;

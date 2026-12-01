@@ -182,13 +182,39 @@ function renderTable() {
         </div>
       </td>
       <td class="col-f1-actions" style="text-align: center;">
-        <button type="button" class="btn-f1-add" 
-          onclick="event.stopPropagation(); selectProduct(filteredProducts[${idx}], 'retail', this);" 
-          title="Add to Bill">
-          + Add
-        </button>
+        <div class="f1-row-add-wrap" onclick="event.stopPropagation();" ondblclick="event.stopPropagation();">
+          <input type="number" class="f1-qty-input" value="1" min="1" step="1" aria-label="Quantity" title="Quantity to add">
+          <button type="button" class="btn-f1-add" title="Add to Bill">
+            + Add
+          </button>
+        </div>
       </td>
     `;
+
+    const qtyInput = tr.querySelector('.f1-qty-input');
+    const addBtn = tr.querySelector('.btn-f1-add');
+
+    if (qtyInput) {
+      qtyInput.addEventListener('focus', () => {
+        setSelectedIndex(idx);
+        qtyInput.select();
+      });
+      qtyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          const mode = e.shiftKey ? 'wholesale' : 'retail';
+          selectProduct(filteredProducts[idx], mode, addBtn);
+        }
+      });
+    }
+
+    if (addBtn) {
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectProduct(filteredProducts[idx], 'retail', addBtn);
+      });
+    }
 
     // Row click: highlight
     tr.addEventListener('click', () => {
@@ -230,10 +256,11 @@ function scrollSelectedIntoView() {
 const addedCounts = new Map();
 let feedbackTimer = null;
 
-function showAddedFeedback(title, rateMode) {
+function showAddedFeedback(title, rateMode, qty = 1) {
   const statusEl = document.getElementById('fpStatusFeedback');
   if (!statusEl) return;
-  statusEl.textContent = `✓ Added: ${title} (${rateMode === 'wholesale' ? 'Wholesale' : 'Retail'})`;
+  const qtySuffix = qty > 1 ? ` x${qty}` : '';
+  statusEl.textContent = `✓ Added: ${title}${qtySuffix} (${rateMode === 'wholesale' ? 'Wholesale' : 'Retail'})`;
   statusEl.classList.remove('hidden');
   if (feedbackTimer) clearTimeout(feedbackTimer);
   feedbackTimer = setTimeout(() => {
@@ -244,16 +271,31 @@ function showAddedFeedback(title, rateMode) {
 function selectProduct(product, rateMode = 'retail', triggerBtn = null) {
   if (!product) return;
   const pKey = product.id || product.code;
-  const currentCount = (addedCounts.get(pKey) || 0) + 1;
+  const row = triggerBtn?.closest?.('tr')
+    || f1TableBody.querySelector(`tr[data-product-id="${pKey}"]`)
+    || f1TableBody.querySelector(`tr[data-index="${selectedIndex}"]`);
+  const qtyInput = row ? row.querySelector('.f1-qty-input') : null;
+  const qtyToAdd = Math.max(1, parseInt(qtyInput?.value, 10) || 1);
+
+  const currentCount = (addedCounts.get(pKey) || 0) + qtyToAdd;
   addedCounts.set(pKey, currentCount);
 
-  const productWithRate = Object.assign({}, product, { _chosenRateType: rateMode });
+  const productWithRate = Object.assign({}, product, {
+    _chosenRateType: rateMode,
+    _chosenQty: qtyToAdd
+  });
   if (window.findProductAPI?.selectProduct) {
     window.findProductAPI.selectProduct(productWithRate);
   }
 
+  if (qtyInput) {
+    qtyInput.value = '1';
+    if (document.activeElement === qtyInput) {
+      qtyInput.select();
+    }
+  }
+
   // Visual button & row feedback (Window remains open for continuous additions)
-  const row = f1TableBody.querySelector(`tr[data-product-id="${pKey}"]`) || f1TableBody.querySelector(`tr[data-index="${selectedIndex}"]`);
   let btn = triggerBtn;
   if (!btn && row) {
     btn = row.querySelector('.btn-f1-add');
@@ -285,7 +327,7 @@ function selectProduct(product, rateMode = 'retail', triggerBtn = null) {
     }
   }
 
-  showAddedFeedback(product.titleEng || product.code, rateMode);
+  showAddedFeedback(product.titleEng || product.code, rateMode, qtyToAdd);
 }
 
 // Event Listeners
