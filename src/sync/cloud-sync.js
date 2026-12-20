@@ -730,6 +730,116 @@ class CloudSync {
     ).run(`@${resource}:${id}`);
   }
 
+  async pullProductsFromSupabase() {
+    if (!this.supabaseConfigured || this.isJsonFallback() || !this.supabase) return 0;
+    const db = this.getDbInstance();
+    const { data, error } = await this.supabase
+      .from('products')
+      .select('id, name, urdu_title, barcode, category, selling_price, wholesale_price, stock_qty, unit, min_stock, updated_at');
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length === 0) return 0;
+
+    let applied = 0;
+    db.prepare("INSERT OR REPLACE INTO sync_state (table_name, last_pulled_at) VALUES ('__applying_remote', '1')").run();
+    try {
+      const findExisting = db.prepare('SELECT id, updatedAt FROM products WHERE id = ?');
+      const insertStmt = db.prepare(`
+        INSERT OR IGNORE INTO products (
+          id, code, barcode, categoryName, titleEng, titleUrdu,
+          unitName, retailPrice, wholesalePrice, minStock, stockQty,
+          createdAt, updatedAt, synced
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `);
+      const updateStmt = db.prepare(`
+        UPDATE products SET
+          barcode = ?, categoryName = ?, titleEng = ?, titleUrdu = ?,
+          unitName = ?, retailPrice = ?, wholesalePrice = ?, minStock = ?, stockQty = ?,
+          updatedAt = ?, synced = 1
+        WHERE id = ?
+      `);
+
+      const markSyncedStmt = db.prepare('UPDATE products SET synced = 1 WHERE id = ?');
+      const clearQueueStmt = db.prepare('DELETE FROM sync_queue WHERE product_id = ?');
+
+      for (const row of data) {
+        if (!row?.id) continue;
+        const updatedAt = row.updated_at || new Date().toISOString();
+        const existing = findExisting.get(row.id);
+        if (!existing) {
+          const codeVal = String(row.barcode || row.id).slice(0, 32);
+          insertStmt.run(
+            row.id, codeVal, row.barcode || '', row.category || '',
+            row.name || 'Untitled', row.urdu_title || '',
+            row.unit || 'Piece', Number(row.selling_price) || 0,
+            Number(row.wholesale_price) || 0, Number(row.min_stock) || 0,
+            Number(row.stock_qty) || 0, updatedAt, updatedAt,
+          );
+          markSyncedStmt.run(row.id);
+          clearQueueStmt.run(row.id);
+          applied += 1;
+        } else if (timestampIsNewer(updatedAt, existing.updatedAt)) {
+          updateStmt.run(
+            row.barcode || '', row.category || '',
+            row.name || 'Untitled', row.urdu_title || '',
+            row.unit || 'Piece', Number(row.selling_price) || 0,
+            Number(row.wholesale_price) || 0, Number(row.min_stock) || 0,
+            Number(row.stock_qty) || 0, updatedAt, row.id,
+          );
+          markSyncedStmt.run(row.id);
+          clearQueueStmt.run(row.id);
+          applied += 1;
+        }
+      }
+    } finally {
+      db.prepare("DELETE FROM sync_state WHERE table_name = '__applying_remote'").run();
+    }
+    return applied;
+  }
+
+  async pullSeedTablesFromSupabase() {
+    if (!this.supabaseConfigured || this.isJsonFallback() || !this.supabase) return 0;
+    const db = this.getDbInstance();
+    const seedTables = [
+      'company_info', 'units', 'product_types', 'product_categories', 'product_sub_categories',
+      'provinces', 'areas', 'party_types', 'parties', 'chart_of_accounts',
+      'purchases', 'purchase_items', 'sales', 'sale_items',
+      'sales_returns', 'sale_return_items', 'estimates', 'estimate_items',
+      'expenses', 'claims', 'day_end_closings', 'accounts_vouchers',
+    ];
+    let totalInserted = 0;
+
+    db.prepare("INSERT OR REPLACE INTO sync_state (table_name, last_pulled_at) VALUES ('__applying_remote', '1')").run();
+    try {
+      for (const table of seedTables) {
+        try {
+          const localCols = db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name);
+          if (localCols.length === 0) continue;
+
+          const { data, error } = await this.supabase.from(table).select('*');
+          if (error || !Array.isArray(data) || data.length === 0) continue;
+
+          const usableCols = localCols.filter((c) => Object.prototype.hasOwnProperty.call(data[0], c));
+          if (usableCols.length === 0) continue;
+
+          const colList = usableCols.map((c) => `"${c}"`).join(', ');
+          const placeholders = usableCols.map(() => '?').join(', ');
+          const stmt = db.prepare(`INSERT OR IGNORE INTO "${table}" (${colList}) VALUES (${placeholders})`);
+
+          for (const row of data) {
+            const vals = usableCols.map((c) => (row[c] === undefined ? null : row[c]));
+            const info = stmt.run(...vals);
+            totalInserted += Number(info?.changes || 0);
+          }
+        } catch (err) {
+          console.warn(`[CloudSync] Seed pull skipped for ${table}:`, err.message);
+        }
+      }
+    } finally {
+      db.prepare("DELETE FROM sync_state WHERE table_name = '__applying_remote'").run();
+    }
+    return totalInserted;
+  }
+
   async pullAdminChanges() {
     if (!this.supabaseConfigured || this.isJsonFallback()) return;
     if (!this.supabaseAuthenticated) {
@@ -756,6 +866,8 @@ class CloudSync {
     }
     await this.processOutbox();
     await this.pullAdminChanges();
+    await this.pullProductsFromSupabase();
+    await this.pullSeedTablesFromSupabase();
     const pending = this.getPendingCount();
     return {
       success: pending === 0,
@@ -971,9 +1083,11 @@ class CloudSync {
       let adminPullError = null;
       try {
         await this.pullAdminChanges();
+        await this.pullProductsFromSupabase();
+        await this.pullSeedTablesFromSupabase();
       } catch (error) {
         adminPullError = error;
-        console.error('[CloudSync] Initial admin pull failed:', error.message);
+        console.error('[CloudSync] Initial pull failed:', error.message);
       }
 
       const products = this.isJsonFallback()
