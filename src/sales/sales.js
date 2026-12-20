@@ -404,10 +404,11 @@
     const isWp = it.rateType === 'wholesale';
     const listP = Number(it.listPrice || (isWp ? (it.wholesalePrice || it.retailPrice) : (it.retailPrice || it.wholesalePrice)) || it.salePrice || 0);
     const currentDisc = Number(it.purchaseDiscountAtSale || 0);
-    const input = prompt(
+    const input = await (window.appPrompt ? window.appPrompt(
       `Set Purchase Benchmark Discount % for:\n"${it.productTitle}"\n\nList Price: Rs ${listP.toFixed(2)}\nCurrent Purchase Discount: ${currentDisc}%\n\nEnter new Purchase Discount %:`,
-      currentDisc > 0 ? String(currentDisc) : ''
-    );
+      currentDisc > 0 ? String(currentDisc) : '',
+      'Purchase Benchmark Discount %'
+    ) : Promise.resolve(null));
     if (input === null || input.trim() === '') return;
     const newDisc = parseFloat(input.trim());
     if (isNaN(newDisc) || newDisc < 0 || newDisc > 100) {
@@ -920,11 +921,17 @@
     const btnEntryRetail = document.getElementById('btnEntryRateRetail');
     const btnEntryWholesale = document.getElementById('btnEntryRateWholesale');
 
-    const handleRetailSwitch = () => {
-      setBillPricingMode('retail', saleState.items.length > 0 && confirm('Convert existing items in bill to Retail Rates as well?'));
+    const handleRetailSwitch = async () => {
+      const convert = saleState.items.length > 0 && (window.appConfirm
+        ? await window.appConfirm('Convert existing items in bill to Retail Rates as well?', 'Switch Pricing Mode')
+        : true);
+      setBillPricingMode('retail', convert);
     };
-    const handleWholesaleSwitch = () => {
-      setBillPricingMode('wholesale', saleState.items.length > 0 && confirm('Convert existing items in bill to Wholesale Rates as well?'));
+    const handleWholesaleSwitch = async () => {
+      const convert = saleState.items.length > 0 && (window.appConfirm
+        ? await window.appConfirm('Convert existing items in bill to Wholesale Rates as well?', 'Switch Pricing Mode')
+        : true);
+      setBillPricingMode('wholesale', convert);
     };
 
     if (btnRetail) btnRetail.addEventListener('click', handleRetailSwitch);
@@ -1236,9 +1243,9 @@
     // 7. Clear Bill Button
     const btnClearCart = document.getElementById('btnPosClearCart');
     if (btnClearCart) {
-      btnClearCart.addEventListener('click', () => {
+      btnClearCart.addEventListener('click', async () => {
         if (saleState.items.length === 0) return;
-        if (confirm('Are you sure you want to clear all items from the current bill?')) {
+        if (await (window.appConfirm ? window.appConfirm('Are you sure you want to clear all items from the current bill?', 'Clear Bill') : Promise.resolve(true))) {
           saleState.items = [];
           renderItemsTable();
           updateVoucherTotals();
@@ -1247,7 +1254,7 @@
     }
 
     // 8. Global Keyboard Shortcuts
-    window.addEventListener('keydown', (e) => {
+    window.addEventListener('keydown', async (e) => {
       const purView = document.getElementById('viewPurchase');
       const isPur = (window.currentSubTab === 'purchase') || (purView && (purView.classList.contains('active') || (purView.offsetParent !== null && getComputedStyle(purView).display !== 'none')));
       if (isPur) return; // Do not intercept shortcuts if Purchase is active!
@@ -1280,12 +1287,18 @@
       // Quick Bill Mode Switchers
       if (e.altKey && e.key.toLowerCase() === 'r') {
         e.preventDefault();
-        setBillPricingMode('retail', saleState.items.length > 0 && confirm('Convert all items in bill to Retail Rates?'));
+        const convert = saleState.items.length > 0 && (window.appConfirm
+          ? await window.appConfirm('Convert all items in bill to Retail Rates?', 'Switch Pricing Mode')
+          : true);
+        setBillPricingMode('retail', convert);
         return;
       }
       if (e.altKey && e.key.toLowerCase() === 'w') {
         e.preventDefault();
-        setBillPricingMode('wholesale', saleState.items.length > 0 && confirm('Convert all items in bill to Wholesale Rates?'));
+        const convert = saleState.items.length > 0 && (window.appConfirm
+          ? await window.appConfirm('Convert all items in bill to Wholesale Rates?', 'Switch Pricing Mode')
+          : true);
+        setBillPricingMode('wholesale', convert);
         return;
       }
 
@@ -1457,6 +1470,9 @@
     el.thermalWidthSelect = document.getElementById('saleThermalWidthSelect');
     el.chkIncludePrevBill = document.getElementById('chkSaleIncludePrevBill');
     el.prevBillInputWrap = document.getElementById('salePrevBillInputWrap');
+    el.chkIncludeNote = document.getElementById('chkSaleIncludeNote');
+    el.printNoteInputWrap = document.getElementById('salePrintNoteInputWrap');
+    el.inpPrintNote = document.getElementById('inpSalePrintNote');
     el.inpPrevBillAmount = document.getElementById('inpSalePrevBillAmount');
 
     // History Modal
@@ -1817,6 +1833,16 @@
       console.warn('Could not fetch ledger closing balance, using party currentBalance:', e);
     }
 
+    // When editing an existing saved sale, exclude this invoice's own saved balanceDue
+    // from the customer's closing balance so it is not double-counted as Previous Balance.
+    if (saleState.saleId) {
+      const editingSale = (saleState.salesList || []).find(x => String(x.id) === String(saleState.saleId));
+      if (editingSale && editingSale.billStatus !== 'Estimated' && String(editingSale.partyId) === String(party.id)) {
+        const savedDue = Number(editingSale.balanceDue !== undefined ? editingSale.balanceDue : ((Number(editingSale.netAmount) || 0) - (Number(editingSale.paidAmount) || 0))) || 0;
+        balance = balance - savedDue;
+      }
+    }
+
     if (el.customerPrevBalance) {
       const formatted = window.formatPKR ? window.formatPKR(balance) : `Rs ${balance.toFixed(2)}`;
       if ('value' in el.customerPrevBalance) el.customerPrevBalance.value = formatted;
@@ -1981,7 +2007,7 @@
   // ========================================================
   // LINE ITEM ADD & REMOVE
   // ========================================================
-  function addCurrentItem() {
+  async function addCurrentItem() {
     const p = saleState.selectedProduct;
     if (!p) {
       if (window.showToast) window.showToast('Please select a product first', 'warning');
@@ -2035,7 +2061,9 @@
 
     // Warning if selling below purchase cost!
     if (costPrice > 0 && rate < costPrice) {
-      const confirmBelowCost = confirm(`Warning: Sale rate (Rs ${rate}) is lower than purchase cost (Rs ${costPrice})!\nDo you still want to add this item?`);
+      const confirmBelowCost = window.appConfirm
+        ? await window.appConfirm(`Warning: Sale rate (Rs ${rate}) is lower than purchase cost (Rs ${costPrice})!\nDo you still want to add this item?`, 'Below Cost Warning')
+        : true;
       if (!confirmBelowCost) return;
     }
 
@@ -2410,9 +2438,9 @@
     }
   }
 
-  function clearBillCart() {
+  async function clearBillCart() {
     if (saleState.items.length === 0) return;
-    if (confirm('Are you sure you want to clear all items from the current bill?')) {
+    if (await (window.appConfirm ? window.appConfirm('Are you sure you want to clear all items from the current bill?', 'Clear Bill') : Promise.resolve(true))) {
       saleState.items = [];
       renderItemsTable();
       updateVoucherTotals();
@@ -2587,7 +2615,7 @@
     if (!saleState.items || saleState.items.length === 0) {
       const emptyMsg = 'Please add at least one product to the bill before confirming sale.';
       if (window.showToast) window.showToast(emptyMsg, 'warning');
-      alert(emptyMsg);
+      if (window.appAlert) window.appAlert(emptyMsg, 'Empty Bill');
       return;
     }
 
@@ -2661,7 +2689,7 @@
     if (!saleState.items || saleState.items.length === 0) {
       const emptyMsg = 'Please add at least one product to the bill before confirming sale.';
       if (window.showToast) window.showToast(emptyMsg, 'warning');
-      alert(emptyMsg);
+      if (window.appAlert) window.appAlert(emptyMsg, 'Empty Bill');
       return;
     }
 
@@ -2807,8 +2835,10 @@
                   onConfirm: () => resolve(true),
                   onCancel: () => resolve(false)
                 });
+              } else if (window.appConfirm) {
+                window.appConfirm(confirmMsg, 'Duplicate Entry Warning').then(resolve);
               } else {
-                resolve(confirm(confirmMsg));
+                resolve(true);
               }
             });
 
@@ -2884,7 +2914,7 @@
     } catch (err) {
       console.error('Failed to save sale voucher:', err);
       if (window.showToast) window.showToast(`Save failed: ${err.message}`, 'error');
-      alert(`Could not confirm sale: ${err.message}`);
+      if (window.appAlert) window.appAlert(`Could not confirm sale: ${err.message}`, 'Save Error');
     } finally {
       saleState.isSaving = false;
       if (saveBtn) {
@@ -3082,6 +3112,7 @@
       paidVal,
       balanceVal,
       includePrevBill: salePrintStudioState.includePrevBill,
+      includeNote: salePrintStudioState.includeNote,
       paperWidth: salePrintStudioState.paperWidth || '80mm'
     };
   }
@@ -3271,7 +3302,7 @@
             <div class="a4-notes-box-wrapper">
               <div class="navy-bar-header">Special Notes and Instructions</div>
               <div class="a4-notes-box-content">
-                ${cleanInvoiceEmoji(currentSaleObj.description || '').trim() ? `<div style="margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed #cbd5e1; font-weight: 700; color: #0f172a;">Note: ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}</div>` : ''}
+                ${(data.includeNote !== false && cleanInvoiceEmoji(currentSaleObj.description || '').trim()) ? `<div style="margin-bottom: 6px; padding: 5px 8px; border: 1.5px dotted #0f172a; border-radius: 4px; background: #f8fafc; font-weight: 700; color: #000000;">Note: ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}</div>` : ''}
                 ${window.escapeHtml(terms)}
                 ${includePrevBill ? `<div style="margin-top: 6px; font-weight: 700; color: #003d6b;">* Includes Previous Bill / Balance: Rs ${prevBillVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>` : ''}
               </div>
@@ -3484,6 +3515,10 @@
             <span class="thermal-meta-lbl">Date:</span>
             <span class="thermal-meta-val">${window.escapeHtml(thermalDate)}</span>
           </div>
+          ${(data.includeNote !== false && cleanInvoiceEmoji(currentSaleObj.description || '').trim()) ? `
+          <div style="margin: 4px 0 2px 0; padding: 4px 6px; border: 1.5px dotted #000000; border-radius: 4px; background: #f8fafc; font-size: 10.5px; font-weight: 700; color: #000000; text-align: left; word-break: break-word;">
+            <span>Note:</span> ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}
+          </div>` : ''}
         </div>
 
         <!-- Items Table -->
@@ -3528,10 +3563,6 @@
         </div>
 
         <!-- Signatures & Footer -->
-        ${cleanInvoiceEmoji(currentSaleObj.description || '').trim() ? `
-        <div style="margin: 6px 0; padding: 4px 6px; border: 1px dashed #64748b; border-radius: 3px; font-size: 10.5px; text-align: left; word-break: break-word;">
-          <strong>Note:</strong> ${window.escapeHtml(cleanInvoiceEmoji(currentSaleObj.description || '').trim())}
-        </div>` : ''}
         <div class="thermal-signature-row">
           <span>Signature: __________________</span>
         </div>
@@ -3591,6 +3622,7 @@
 
     const currentTypedName = el.customerName?.value?.trim();
     const s = saleObj || {
+      id: saleState.saleId || undefined,
       voucherNo: el.voucherNo?.value || '',
       entryDate: el.entryDate?.value || '',
       partyTitle: currentTypedName || (saleState.selectedCustomer
@@ -3666,6 +3698,11 @@
     salePrintStudioState.s = s;
     salePrintStudioState.items = items;
     salePrintStudioState.cfg = cfg;
+    const initialNote = cleanInvoiceEmoji(s.description || '').trim();
+    salePrintStudioState.includeNote = Boolean(initialNote);
+    if (el.chkIncludeNote) el.chkIncludeNote.checked = salePrintStudioState.includeNote;
+    if (el.printNoteInputWrap) el.printNoteInputWrap.style.display = salePrintStudioState.includeNote ? 'inline-flex' : 'none';
+    if (el.inpPrintNote) el.inpPrintNote.value = s.description || '';
 
     // Restore saved template & roll width (defaults to thermal receipt roll for POS)
     try {
@@ -4169,7 +4206,7 @@
 
     if (!sale) {
       if (window.showToast) window.showToast('Sale estimate not found', 'error');
-      alert('Estimate voucher not found.');
+      if (window.appAlert) window.appAlert('Estimate voucher not found.', 'Not Found');
       return;
     }
 
@@ -4762,6 +4799,31 @@
     if (el.inpPrevBillAmount) {
       el.inpPrevBillAmount.addEventListener('input', (e) => {
         salePrintStudioState.prevBillAmount = Number(e.target.value || 0);
+        renderSalePrintStudioPreview();
+      });
+    }
+    if (el.chkIncludeNote) {
+      el.chkIncludeNote.addEventListener('change', (e) => {
+        const isChecked = e.target.checked;
+        salePrintStudioState.includeNote = isChecked;
+        if (el.printNoteInputWrap) {
+          el.printNoteInputWrap.style.display = isChecked ? 'inline-flex' : 'none';
+        }
+        if (isChecked && el.inpPrintNote) {
+          el.inpPrintNote.focus();
+        }
+        renderSalePrintStudioPreview();
+      });
+    }
+    if (el.inpPrintNote) {
+      el.inpPrintNote.addEventListener('input', (e) => {
+        const val = e.target.value;
+        if (salePrintStudioState.s) {
+          salePrintStudioState.s.description = val;
+        }
+        if (el.remarksInput && !salePrintStudioState.s?.id) {
+          el.remarksInput.value = val;
+        }
         renderSalePrintStudioPreview();
       });
     }
@@ -6043,9 +6105,9 @@
 
     const btnClearCart = document.getElementById('btnReturnPosClearCart');
     if (btnClearCart) {
-      btnClearCart.addEventListener('click', () => {
+      btnClearCart.addEventListener('click', async () => {
         if (returnState.items.length === 0) return;
-        if (confirm('Are you sure you want to clear all items from the return slip?')) {
+        if (await (window.appConfirm ? window.appConfirm('Are you sure you want to clear all items from the return slip?', 'Clear Return Slip') : Promise.resolve(true))) {
           returnState.items = [];
           renderReturnItemsTable();
           updateReturnTotals();
@@ -6161,8 +6223,10 @@
                 onConfirm: () => resolve(true),
                 onCancel: () => resolve(false)
               });
+            } else if (window.appConfirm) {
+              window.appConfirm(confirmMsg, 'Duplicate Return Warning').then(resolve);
             } else {
-              resolve(confirm(confirmMsg));
+              resolve(true);
             }
           });
 
@@ -6206,7 +6270,7 @@
         }
       }
     } catch (err) {
-      alert('Error saving return: ' + err.message);
+      if (window.appAlert) window.appAlert('Error saving return: ' + err.message, 'Save Error');
     } finally {
       returnState.isSaving = false;
       if (retEl.btnSave) {
@@ -6457,6 +6521,10 @@
             <span class="thermal-meta-lbl">Date:</span>
             <span class="thermal-meta-val">${window.escapeHtml(thermalDate)}</span>
           </div>
+          ${cleanInvoiceEmoji(currentReturnObj.description || '').trim() ? `
+          <div style="margin: 4px 0 2px 0; padding: 4px 6px; border: 1.5px dotted #000000; border-radius: 4px; background: #f8fafc; font-size: 10.5px; font-weight: 700; color: #000000; text-align: left; word-break: break-word;">
+            <span>Note:</span> ${window.escapeHtml(cleanInvoiceEmoji(currentReturnObj.description || '').trim())}
+          </div>` : ''}
           ${saleVoucherRef ? `
           <div class="thermal-meta-row">
             <span class="thermal-meta-lbl">Orig Bill:</span>
@@ -6504,10 +6572,6 @@
         </div>
 
         <!-- Signatures & Footer -->
-        ${cleanInvoiceEmoji(currentReturnObj.description || '').trim() ? `
-        <div style="margin: 6px 0; padding: 4px 6px; border: 1px dashed #64748b; border-radius: 3px; font-size: 10.5px; text-align: left; word-break: break-word;">
-          <strong>Note:</strong> ${window.escapeHtml(cleanInvoiceEmoji(currentReturnObj.description || '').trim())}
-        </div>` : ''}
         <div class="thermal-signature-row">
           <span>Signature: __________________</span>
         </div>
@@ -7268,7 +7332,7 @@
     if (retEl.btnPrint) {
       retEl.btnPrint.addEventListener('click', () => {
         if (returnState.items.length === 0) {
-          alert('Add returned items before printing.');
+          if (window.appAlert) window.appAlert('Add returned items before printing.', 'Empty Return Slip');
           return;
         }
         let totalPieces = 0;
@@ -7322,9 +7386,9 @@
     // Clear Return Slip
     const btnClearCart = document.getElementById('btnReturnClearCart');
     if (btnClearCart) {
-      btnClearCart.addEventListener('click', () => {
+      btnClearCart.addEventListener('click', async () => {
         if (returnState.items.length === 0) return;
-        if (confirm('Are you sure you want to clear all returned items?')) {
+        if (await (window.appConfirm ? window.appConfirm('Are you sure you want to clear all returned items?', 'Clear Return Slip') : Promise.resolve(true))) {
           returnState.items = [];
           renderReturnItemsTable();
           updateReturnTotals();
@@ -7761,14 +7825,14 @@
     },
     convertEstimateToPaid,
     openSaleHistoryPopupModal,
-    deleteSalePrompt: (id) => {
+    deleteSalePrompt: async (id) => {
       const s = (saleState.salesList || []).find(x => String(x.id) === String(id));
       const isEst = (s && s.billStatus === 'Estimated');
       const msg = isEst
         ? `Are you sure you want to delete Estimated Bill ${s?.voucherNo || ''}?\n(No inventory was deducted for this estimate.)`
         : 'Are you sure you want to delete this sale voucher?\nItems stock will be restored back to inventory!';
 
-      if (!confirm(msg)) return;
+      if (!(await (window.appConfirm ? window.appConfirm(msg, 'Delete Sale') : Promise.resolve(true)))) return;
       window.salesAPI?.deleteSale(id).then(async () => {
         if (window.showToast) window.showToast(isEst ? 'Estimated bill deleted' : 'Sale deleted and stock restored', 'success');
         if (window.reloadFromDatabase) await window.reloadFromDatabase();
@@ -7780,11 +7844,11 @@
           filterAndRenderModalHistory();
         }
       }).catch(err => {
-        alert('Delete failed: ' + err.message);
+        if (window.appAlert) window.appAlert('Delete failed: ' + err.message, 'Delete Error');
       });
     },
-    deleteReturnPrompt: (id) => {
-      if (!confirm('Are you sure you want to delete this sale return voucher?\nNote: Returned items stock will be deducted back from inventory!')) return;
+    deleteReturnPrompt: async (id) => {
+      if (!(await (window.appConfirm ? window.appConfirm('Are you sure you want to delete this sale return voucher?\nNote: Returned items stock will be deducted back from inventory!', 'Delete Sale Return') : Promise.resolve(true)))) return;
       window.salesReturnAPI?.deleteReturn(id).then(async () => {
         if (window.showToast) window.showToast('Sale return deleted and stock deducted', 'success');
         if (window.reloadFromDatabase) await window.reloadFromDatabase();
@@ -7793,7 +7857,7 @@
         }
         await loadAndRenderReturnsTable();
       }).catch(err => {
-        alert('Delete failed: ' + err.message);
+        if (window.appAlert) window.appAlert('Delete failed: ' + err.message, 'Delete Error');
       });
     },
     renderA4SaleBill,

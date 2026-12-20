@@ -34,7 +34,7 @@
   // Toast Helper
   function notify(msg, type = 'success') {
     if (window.showToast) window.showToast(msg, type);
-    else alert(msg);
+    else if (window.appAlert) window.appAlert(msg);
   }
 
   // Modal Open / Close Helpers
@@ -652,7 +652,7 @@
   }
 
   window.deleteTradeExpense = async function(id) {
-    if (!confirm('Are you sure you want to delete this expense record?')) return;
+    if (!(await window.appConfirm('Are you sure you want to delete this expense record?', 'Confirm Delete'))) return;
     const res = await api.deleteExpense(id);
     if (res && res.success) {
       notify('Expense deleted successfully');

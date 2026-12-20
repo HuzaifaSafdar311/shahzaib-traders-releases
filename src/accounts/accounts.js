@@ -1031,8 +1031,10 @@
                   onConfirm: () => resolve(true),
                   onCancel: () => resolve(false)
                 });
+              } else if (window.appConfirm) {
+                window.appConfirm(confirmMsg, 'Duplicate Entry Warning').then(resolve);
               } else {
-                resolve(confirm(confirmMsg));
+                resolve(true);
               }
             });
 
@@ -1084,7 +1086,7 @@
   async function handleDeleteVoucher() {
     if (!state.voucherId) return;
 
-    const proceed = confirm(`Are you sure you want to delete Voucher #${state.voucherNo}? This will revert the party's ledger balance.`);
+    const proceed = await window.appConfirm(`Are you sure you want to delete Voucher #${state.voucherNo}? This will revert the party's ledger balance.`, 'Delete Voucher');
     if (!proceed) return;
 
     try {
@@ -1673,7 +1675,7 @@
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const id = btn.dataset.id;
-        if (confirm('Delete this voucher and revert party balance?')) {
+        if (await window.appConfirm('Delete this voucher and revert party balance?', 'Delete Voucher')) {
           await api.deleteVoucher(id);
           showToast('Voucher deleted', 'success');
           loadVouchersHistory();

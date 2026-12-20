@@ -63,6 +63,23 @@ window.SettingsModule = (function () {
     el.chkRequirePinDelete = document.getElementById('chkRequirePinDelete');
     el.btnUpdatePin = document.getElementById('btnUpdatePin');
 
+    el.btnSyncAllProducts = document.getElementById('btnSyncAllProducts');
+    el.btnSyncNow = document.getElementById('btnSyncNow');
+    el.syncAllStatus = document.getElementById('syncAllStatus');
+    el.btnOpenSupabaseSettingsFromSync = document.getElementById('btnOpenSupabaseSettingsFromSync');
+    el.supabaseUrl = document.getElementById('supabaseUrl');
+    el.supabaseAnonKey = document.getElementById('supabaseAnonKey');
+    el.desktopAdminEmail = document.getElementById('desktopAdminEmail');
+    el.desktopAdminPassword = document.getElementById('desktopAdminPassword');
+    el.desktopAdminCredentialsStatus = document.getElementById('desktopAdminCredentialsStatus');
+    el.btnSaveDesktopAdminCredentials = document.getElementById('btnSaveDesktopAdminCredentials');
+    el.btnToggleSupabaseKey = document.getElementById('btnToggleSupabaseKey');
+    el.btnSaveSupabaseSettings = document.getElementById('btnSaveSupabaseSettings');
+    el.btnTestSupabaseConnection = document.getElementById('btnTestSupabaseConnection');
+    el.btnResetSupabaseDefaults = document.getElementById('btnResetSupabaseDefaults');
+    el.btnClearSupabaseSettings = document.getElementById('btnClearSupabaseSettings');
+    el.supabaseSettingsStatus = document.getElementById('supabaseSettingsStatus');
+
     // Database & Maintenance Elements
     el.statDbEngine = document.getElementById('statDbEngine');
     el.statProductsCount = document.getElementById('statProductsCount');
@@ -122,6 +139,8 @@ window.SettingsModule = (function () {
     loadAllSettings();
     loadDatabaseStats();
     loadSystemInfo();
+    loadSupabaseSettings();
+    refreshSyncSettingsPrompt();
     updateLiveSlipDate();
   }
 
@@ -145,9 +164,61 @@ window.SettingsModule = (function () {
 
     if (tabName === 'database') {
       loadDatabaseStats();
+      refreshSyncSettingsPrompt();
+    } else if (tabName === 'supabase') {
+      loadSupabaseSettings();
     } else if (tabName === 'about') {
       loadSystemInfo();
     }
+  }
+
+  function setSupabaseSettingsStatus(message, type) {
+    if (!el.supabaseSettingsStatus) return;
+    el.supabaseSettingsStatus.textContent = message || '';
+    el.supabaseSettingsStatus.classList.toggle('is-success', type === 'success');
+    el.supabaseSettingsStatus.classList.toggle('is-error', type === 'error');
+  }
+
+  async function loadSupabaseSettings() {
+    if (!window.settingsAPI?.getSupabaseSettings) return;
+    try {
+      const result = await window.settingsAPI.getSupabaseSettings();
+      if (!result.success) {
+        setSupabaseSettingsStatus(result.message || 'Could not load Supabase settings.', 'error');
+        return;
+      }
+      if (el.supabaseUrl) el.supabaseUrl.value = result.url || '';
+      if (el.supabaseAnonKey) el.supabaseAnonKey.value = result.anonKey || '';
+      if (window.settingsAPI?.getDesktopAdminCredentials) {
+        const credentials = await window.settingsAPI.getDesktopAdminCredentials();
+        if (!credentials.success) throw new Error(credentials.message || 'Could not load desktop credentials.');
+        if (el.desktopAdminEmail) el.desktopAdminEmail.value = credentials.email || '';
+        if (el.desktopAdminPassword) el.desktopAdminPassword.value = '';
+        if (el.desktopAdminCredentialsStatus) {
+          el.desktopAdminCredentialsStatus.textContent = credentials.configured
+            ? 'Desktop admin credentials are saved.'
+            : 'Enter the desktop Supabase Auth email and password once.';
+        }
+      }
+      setSupabaseSettingsStatus('', '');
+    } catch (error) {
+      setSupabaseSettingsStatus(error.message || 'Could not load Supabase settings.', 'error');
+    }
+  }
+
+  async function refreshSyncSettingsPrompt() {
+    if (!window.syncAPI?.getStatus || !el.btnOpenSupabaseSettingsFromSync) return;
+    try {
+      const status = await window.syncAPI.getStatus();
+      el.btnOpenSupabaseSettingsFromSync.hidden = Boolean(status?.enabled);
+    } catch (_) {
+      el.btnOpenSupabaseSettingsFromSync.hidden = true;
+    }
+  }
+
+  function openSupabaseSettings() {
+    if (window.switchTab) window.switchTab('settings');
+    switchSubTab('supabase');
   }
 
   // Real-time Bill Preview Synchronization
@@ -435,6 +506,194 @@ window.SettingsModule = (function () {
   }
 
   function setupActionButtons() {
+    if (el.btnSaveDesktopAdminCredentials) {
+      el.btnSaveDesktopAdminCredentials.addEventListener('click', async () => {
+        el.btnSaveDesktopAdminCredentials.disabled = true;
+        try {
+          const result = await window.settingsAPI.saveDesktopAdminCredentials({
+            email: el.desktopAdminEmail.value,
+            password: el.desktopAdminPassword.value,
+          });
+          if (el.desktopAdminCredentialsStatus) {
+            el.desktopAdminCredentialsStatus.textContent = result.message ||
+              (result.success ? 'Desktop admin credentials saved.' : 'Could not save credentials.');
+            el.desktopAdminCredentialsStatus.classList.toggle('is-error', !result.success);
+          }
+          if (result.success) el.desktopAdminPassword.value = '';
+        } catch (error) {
+          if (el.desktopAdminCredentialsStatus) {
+            el.desktopAdminCredentialsStatus.textContent = error.message || 'Could not save credentials.';
+            el.desktopAdminCredentialsStatus.classList.add('is-error');
+          }
+        } finally {
+          el.btnSaveDesktopAdminCredentials.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnToggleSupabaseKey) {
+      el.btnToggleSupabaseKey.addEventListener('click', () => {
+        const showKey = el.supabaseAnonKey.type === 'password';
+        el.supabaseAnonKey.type = showKey ? 'text' : 'password';
+        el.btnToggleSupabaseKey.textContent = showKey ? 'Hide' : 'Show';
+        el.btnToggleSupabaseKey.setAttribute('aria-label', showKey ? 'Hide key' : 'Show key');
+        el.btnToggleSupabaseKey.setAttribute('aria-pressed', String(showKey));
+      });
+    }
+
+    if (el.btnSaveSupabaseSettings) {
+      el.btnSaveSupabaseSettings.addEventListener('click', async () => {
+        el.btnSaveSupabaseSettings.disabled = true;
+        try {
+          const result = await window.settingsAPI.saveSupabaseSettings({
+            url: el.supabaseUrl.value,
+            anonKey: el.supabaseAnonKey.value,
+          });
+          setSupabaseSettingsStatus(
+            result.message || (result.success ? 'Supabase settings saved.' : 'Could not save Supabase settings.'),
+            result.success ? 'success' : 'error',
+          );
+          if (result.success) await refreshSyncSettingsPrompt();
+        } catch (error) {
+          setSupabaseSettingsStatus(error.message || 'Could not save Supabase settings.', 'error');
+        } finally {
+          el.btnSaveSupabaseSettings.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnTestSupabaseConnection) {
+      el.btnTestSupabaseConnection.addEventListener('click', async () => {
+        el.btnTestSupabaseConnection.disabled = true;
+        setSupabaseSettingsStatus('Testing Supabase connection...', '');
+        try {
+          const result = await window.syncAPI.testConnection();
+          setSupabaseSettingsStatus(result.message, result.success ? 'success' : 'error');
+        } catch (error) {
+          setSupabaseSettingsStatus(error.message || 'Connection test failed.', 'error');
+        } finally {
+          el.btnTestSupabaseConnection.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnClearSupabaseSettings) {
+      el.btnClearSupabaseSettings.addEventListener('click', async () => {
+        el.btnClearSupabaseSettings.disabled = true;
+        try {
+          const result = await window.settingsAPI.clearSupabaseSettings();
+          if (result.success) {
+            if (el.supabaseUrl) el.supabaseUrl.value = result.url || '';
+            if (el.supabaseAnonKey) el.supabaseAnonKey.value = result.anonKey || '';
+            if (el.supabaseAnonKey) el.supabaseAnonKey.type = 'password';
+            if (el.btnToggleSupabaseKey) {
+              el.btnToggleSupabaseKey.textContent = 'Show';
+              el.btnToggleSupabaseKey.setAttribute('aria-label', 'Show key');
+              el.btnToggleSupabaseKey.setAttribute('aria-pressed', 'false');
+            }
+            await refreshSyncSettingsPrompt();
+          }
+          setSupabaseSettingsStatus(
+            result.message || (result.success ? 'Saved Supabase settings cleared.' : 'Could not clear Supabase settings.'),
+            result.success ? 'success' : 'error',
+          );
+        } catch (error) {
+          setSupabaseSettingsStatus(error.message || 'Could not clear Supabase settings.', 'error');
+        } finally {
+          el.btnClearSupabaseSettings.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnResetSupabaseDefaults) {
+      el.btnResetSupabaseDefaults.addEventListener('click', async () => {
+        el.btnResetSupabaseDefaults.disabled = true;
+        try {
+          const result = await window.settingsAPI.resetSupabaseSettings();
+          if (result.success) {
+            if (el.supabaseUrl) el.supabaseUrl.value = result.url || '';
+            if (el.supabaseAnonKey) {
+              el.supabaseAnonKey.value = result.anonKey || '';
+              el.supabaseAnonKey.type = 'password';
+            }
+            if (el.btnToggleSupabaseKey) {
+              el.btnToggleSupabaseKey.textContent = 'Show';
+              el.btnToggleSupabaseKey.setAttribute('aria-label', 'Show key');
+              el.btnToggleSupabaseKey.setAttribute('aria-pressed', 'false');
+            }
+            await refreshSyncSettingsPrompt();
+          }
+          setSupabaseSettingsStatus(
+            result.message || (result.success ? 'Supabase settings reset to defaults.' : 'Could not reset Supabase settings.'),
+            result.success ? 'success' : 'error',
+          );
+        } catch (error) {
+          setSupabaseSettingsStatus(error.message || 'Could not reset Supabase settings.', 'error');
+        } finally {
+          el.btnResetSupabaseDefaults.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnOpenSupabaseSettingsFromSync) {
+      el.btnOpenSupabaseSettingsFromSync.addEventListener('click', openSupabaseSettings);
+    }
+
+    if (el.btnSyncNow) {
+      el.btnSyncNow.addEventListener('click', async () => {
+        el.btnSyncNow.disabled = true;
+        el.btnSyncNow.textContent = 'Syncing...';
+        if (el.syncAllStatus) el.syncAllStatus.textContent = 'Pushing and pulling recent changes...';
+        try {
+          const result = await window.syncAPI.triggerSync();
+          if (el.syncAllStatus) el.syncAllStatus.textContent = result.message;
+          showToast(result.message, result.success ? 'success' : 'error');
+        } catch (error) {
+          const message = error.message || 'Sync failed.';
+          if (el.syncAllStatus) el.syncAllStatus.textContent = message;
+          showToast(message, 'error');
+        } finally {
+          el.btnSyncNow.disabled = false;
+          el.btnSyncNow.textContent = 'Sync now';
+        }
+      });
+    }
+
+    if (el.btnSyncAllProducts) {
+      el.btnSyncAllProducts.addEventListener('click', async () => {
+        el.btnSyncAllProducts.disabled = true;
+        el.btnSyncAllProducts.textContent = 'Syncing...';
+        if (el.syncAllStatus) {
+          el.syncAllStatus.textContent = 'Uploading all local products, accounts, ledger entries, and vouchers...';
+        }
+
+        try {
+          const result = await window.syncAPI.syncAll();
+          if (el.btnOpenSupabaseSettingsFromSync) {
+            el.btnOpenSupabaseSettingsFromSync.hidden = !result?.needsConfiguration;
+          }
+          if (result?.success) {
+            if (el.syncAllStatus) {
+              el.syncAllStatus.textContent = result.message;
+            }
+            showToast(result.message, 'success');
+          } else {
+            if (el.syncAllStatus) {
+              el.syncAllStatus.textContent = result?.message || 'Sync failed.';
+            }
+            showToast(result?.message || 'Sync failed.', 'error');
+          }
+        } catch (error) {
+          const message = error?.message || 'Sync failed.';
+          if (el.syncAllStatus) el.syncAllStatus.textContent = message;
+          showToast(message, 'error');
+        } finally {
+          el.btnSyncAllProducts.disabled = false;
+          el.btnSyncAllProducts.textContent = 'Sync all data now';
+        }
+      });
+    }
+
     // 1. Save Printer & Receipt Settings
     if (el.btnSavePrinter) {
       el.btnSavePrinter.addEventListener('click', async () => {
@@ -628,12 +887,12 @@ window.SettingsModule = (function () {
     // 6. Database Import & Restore from Backup
     if (el.btnRestoreDb) {
       el.btnRestoreDb.addEventListener('click', async () => {
-        const confirmed = confirm(
-          '⚠️ RESTORE DATABASE FROM BACKUP:\n\n' +
+        const confirmed = await window.appConfirm(
           'Are you sure you want to import and restore a database backup?\n\n' +
           '• Current database will be safely snapshotted before replacing.\n' +
           '• All records, inventory, sales, parties, and invoices will be restored from the chosen backup.\n\n' +
-          'Click OK to choose the backup file (.db).'
+          'Click Confirm to choose the backup file (.db).',
+          'Restore Database From Backup'
         );
         if (!confirmed) return;
 
@@ -649,12 +908,12 @@ window.SettingsModule = (function () {
             await loadDatabaseStats();
             await loadAllSettings();
             if (window.reloadFromDatabase) await window.reloadFromDatabase();
-            setTimeout(() => {
-              alert(
-                '✅ DATABASE RESTORED SUCCESSFULLY!\n\n' +
+            setTimeout(async () => {
+              await window.appAlert(
                 `Source: ${res.filename}\n` +
                 (res.safetyBackup ? `Safety backup of previous state: ${res.safetyBackup}\n\n` : '\n') +
-                'The application will now reload to display the restored data.'
+                'The application will now reload to display the restored data.',
+                'Database Restored Successfully'
               );
               window.location.reload();
             }, 350);
@@ -786,13 +1045,13 @@ window.SettingsModule = (function () {
           if (window.AccountsModule && window.AccountsModule.onActivate) await window.AccountsModule.onActivate();
           if (window.GeneralInfoModule && window.GeneralInfoModule.onActivate) await window.GeneralInfoModule.onActivate();
 
-          window.alert(
-            '✅ ALL REGISTERED LEDGERS CLEARED!\n\n' +
+          await window.appAlert(
             '• All Cash Receipt & Payment Vouchers (CRV/CPV) have been deleted.\n' +
             '• Customer & Supplier balances have been reset to Rs. 0.00.\n' +
             '• Historical transaction ledger debt has been cleared.\n\n' +
             (res.safetyBackup ? `Safety database backup created:\n${res.safetyBackup}\n\n` : '') +
-            'All views have been updated.'
+            'All views have been updated.',
+            'All Registered Ledgers Cleared'
           );
         } else {
           if (el.clearLedgersPinError) {
@@ -842,22 +1101,28 @@ window.SettingsModule = (function () {
         if (el.diagMemoryStatus) el.diagMemoryStatus.textContent = 'Testing...';
 
         setTimeout(async () => {
-          await loadDatabaseStats();
-          await loadSystemInfo();
+          try {
+            await loadDatabaseStats();
+            await loadSystemInfo();
 
-          if (el.diagDbStatus) {
-            el.diagDbStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Operational (WAL Mode Active)</span>';
-          }
-          if (el.diagStorageStatus) {
-            el.diagStorageStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Accessible & Writeable</span>';
-          }
-          if (el.diagMemoryStatus) {
-            el.diagMemoryStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Healthy (Under 100MB)</span>';
-          }
+            if (el.diagDbStatus) {
+              el.diagDbStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Operational (WAL Mode Active)</span>';
+            }
+            if (el.diagStorageStatus) {
+              el.diagStorageStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Accessible & Writeable</span>';
+            }
+            if (el.diagMemoryStatus) {
+              el.diagMemoryStatus.innerHTML = '<span style="color: #059669; font-weight: 600;">Healthy (Under 100MB)</span>';
+            }
 
-          showToast('All system diagnostic tests passed!', 'success');
-          el.btnRunDiagnostics.disabled = false;
-          el.btnRunDiagnostics.textContent = 'Run System Diagnostics';
+            showToast('All system diagnostic tests passed!', 'success');
+          } catch (err) {
+            console.error('Diagnostics failed:', err);
+            showToast('Diagnostics error: ' + (err.message || 'Failed'), 'error');
+          } finally {
+            el.btnRunDiagnostics.disabled = false;
+            el.btnRunDiagnostics.textContent = 'Run System Diagnostics';
+          }
         }, 500);
       });
     }
@@ -963,6 +1228,7 @@ window.SettingsModule = (function () {
   return {
     init,
     onActivate,
-    switchSubTab
+    switchSubTab,
+    openSupabaseSettings
   };
 })();

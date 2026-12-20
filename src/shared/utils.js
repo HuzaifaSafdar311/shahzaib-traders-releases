@@ -783,7 +783,7 @@ function printIsolatedHtml(htmlContent, options = {}) {
         max-height: 297mm !important;
         overflow: hidden !important;
         background: #ffffff !important;
-        color: #0f172a !important;
+        color: #000000 !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -796,6 +796,8 @@ function printIsolatedHtml(htmlContent, options = {}) {
         box-sizing: border-box !important;
         box-shadow: none !important;
         margin: 0 !important;
+        color: #000000 !important;
+        font-weight: 600;
         display: flex !important;
         flex-direction: column !important;
         justify-content: space-between !important;
@@ -845,6 +847,8 @@ function printIsolatedHtml(htmlContent, options = {}) {
         overflow: hidden !important;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
         font-size: ${is58 ? '9px' : '10.5px'} !important;
+        font-weight: 600 !important;
+        color: #000000 !important;
         line-height: 1.25 !important;
       }
       .sale-doc-thermal *, .thermal-slip-paper *, .acc-thermal-slip * {
@@ -962,11 +966,25 @@ function printIsolatedHtml(htmlContent, options = {}) {
     hasTriggered = true;
 
     setTimeout(() => {
+      const prevFocused = document.activeElement;
+      const restoreFocus = () => {
+        try {
+          window.focus();
+          if (prevFocused && prevFocused !== document.body && document.contains(prevFocused) && typeof prevFocused.focus === 'function') {
+            prevFocused.focus();
+          }
+        } catch (_) {}
+      };
       try {
-        iframe.contentWindow.focus();
-        iframe.contentWindow.print();
+        if (iframe.contentWindow) {
+          iframe.contentWindow.addEventListener('afterprint', restoreFocus, { once: true });
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+          setTimeout(restoreFocus, 350);
+        }
       } catch (err) {
         console.error('Isolated print encountered error:', err);
+        restoreFocus();
         if (typeof window.showToast === 'function') {
           window.showToast('Printing error: ' + (err.message || 'Printer not responding'), 'error');
         }
@@ -1003,4 +1021,149 @@ function printIsolatedHtml(htmlContent, options = {}) {
 }
 window.printIsolatedHtml = printIsolatedHtml;
 
+// ========================================================
+// NON-BLOCKING IN-APP DIALOGS (Replaces native alert/confirm/prompt
+// which break Electron Windows keyboard focus on close)
+// ========================================================
+function createInAppDialog({ title = 'Notice', message = '', mode = 'alert', defaultValue = '', confirmText = 'OK', cancelText = 'Cancel', confirmClass = 'btn-primary' }) {
+  return new Promise((resolve) => {
+    const prevFocused = document.activeElement;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.style.zIndex = '99999';
 
+    const card = document.createElement('div');
+    card.className = 'modal-card modal-card-sm';
+    card.style.maxWidth = '440px';
+
+    const header = document.createElement('div');
+    header.className = 'modal-header';
+    const h3 = document.createElement('h3');
+    h3.className = 'modal-title';
+    h3.textContent = title;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'modal-close-btn';
+    closeBtn.innerHTML = '&times;';
+    header.append(h3, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'modal-body';
+    const p = document.createElement('p');
+    p.className = 'confirm-text';
+    p.style.whiteSpace = 'pre-line';
+    p.textContent = String(message ?? '');
+    body.appendChild(p);
+
+    let inputEl = null;
+    if (mode === 'prompt') {
+      inputEl = document.createElement('input');
+      inputEl.type = 'text';
+      inputEl.className = 'form-control';
+      inputEl.style.marginTop = '10px';
+      inputEl.value = defaultValue == null ? '' : String(defaultValue);
+      body.appendChild(inputEl);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = `btn ${confirmClass || 'btn-primary'}`;
+    okBtn.textContent = confirmText;
+
+    let cancelBtn = null;
+    if (mode !== 'alert') {
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-secondary';
+      cancelBtn.textContent = cancelText;
+      footer.appendChild(cancelBtn);
+    }
+    footer.appendChild(okBtn);
+
+    card.append(header, body, footer);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      try {
+        window.focus();
+        if (prevFocused && prevFocused !== document.body && document.contains(prevFocused) && typeof prevFocused.focus === 'function') {
+          prevFocused.focus();
+        }
+      } catch (_) {}
+      resolve(val);
+    };
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(mode === 'prompt' ? null : (mode === 'confirm' ? false : undefined));
+      } else if (e.key === 'Enter' && document.activeElement !== cancelBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(mode === 'prompt' ? inputEl.value : (mode === 'confirm' ? true : undefined));
+      }
+    };
+
+    document.addEventListener('keydown', onKey, true);
+    closeBtn.addEventListener('click', () => finish(mode === 'prompt' ? null : (mode === 'confirm' ? false : undefined)));
+    if (cancelBtn) cancelBtn.addEventListener('click', () => finish(mode === 'prompt' ? null : false));
+    okBtn.addEventListener('click', () => finish(mode === 'prompt' ? inputEl.value : (mode === 'confirm' ? true : undefined)));
+
+    setTimeout(() => {
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      } else {
+        okBtn.focus();
+      }
+    }, 10);
+  });
+}
+
+window.appAlert = (message, title = 'Notice') =>
+  createInAppDialog({ title, message, mode: 'alert', confirmText: 'OK' });
+
+window.appConfirm = (message, title = 'Confirm Action', confirmText = 'Confirm', confirmClass = 'btn-primary') =>
+  createInAppDialog({ title, message, mode: 'confirm', confirmText, cancelText: 'Cancel', confirmClass });
+
+window.appPrompt = (message, defaultValue = '', title = 'Input Required') =>
+  createInAppDialog({ title, message, mode: 'prompt', defaultValue, confirmText: 'OK', cancelText: 'Cancel' });
+
+window.openConfirmModal = function ({
+  title = 'Confirm Action',
+  message = 'Are you sure you want to proceed?',
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  confirmClass = 'btn-danger',
+  onConfirm = null,
+  onCancel = null
+} = {}) {
+  createInAppDialog({ title, message, mode: 'confirm', confirmText, cancelText, confirmClass }).then((ok) => {
+    if (ok) {
+      if (typeof onConfirm === 'function') onConfirm();
+    } else if (typeof onCancel === 'function') {
+      onCancel();
+    }
+  });
+};
+
+window.showAppAlert = window.appAlert;
+window.showAppConfirm = window.appConfirm;
+window.showAppPrompt = window.appPrompt;
+
+// Global renderer safety net so unexpected async errors don't silently freeze UI flows
+window.addEventListener('unhandledrejection', (e) => {
+  console.error('[Renderer UnhandledRejection]', e.reason);
+});
+window.addEventListener('error', (e) => {
+  console.error('[Renderer Error]', e.error || e.message);
+});

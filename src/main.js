@@ -1,12 +1,65 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 const dotenv = require('dotenv');
+const envPath = app.isPackaged ? null : path.join(__dirname, '..', '.env');
+const settingsPath = path.join(app.getPath('userData'), 'settings.json');
+const defaultConfigPath = app.isPackaged
+  ? path.join(process.resourcesPath, 'default-config.json')
+  : path.join(__dirname, '..', 'default-config.json');
+const dotenvResult = envPath ? dotenv.config({ path: envPath }) : null;
+
+if (dotenvResult?.error) {
+  console.warn(`[Main] Could not load .env at ${envPath}: ${dotenvResult.error.message}`);
+}
+
+const {
+  getDefaultConfigVersion,
+  getDesktopAdminCredentials,
+  getSupabaseConfigStatus,
+  getSupabaseValues,
+  normalizeSupabaseSettings,
+  resetSupabaseSettings,
+  saveDesktopAdminCredentials,
+  saveSupabaseSettings,
+  seedSupabaseSettings,
+} = require('./sync/supabase-client');
+try {
+  if (seedSupabaseSettings(settingsPath, defaultConfigPath)) {
+    console.info('[Supabase] Local configuration seeded or updated.');
+  }
+} catch (error) {
+  console.error('[Supabase] Could not seed local configuration:', error.message);
+}
+
+let supabaseConfigStatus;
+try {
+  supabaseConfigStatus = getSupabaseConfigStatus(envPath, settingsPath, defaultConfigPath);
+} catch (error) {
+  console.error('[Supabase] Configuration is invalid:', error.message);
+  supabaseConfigStatus = { configured: false, message: 'Supabase configuration is invalid.' };
+}
+if (supabaseConfigStatus.configured) {
+  console.info('[Supabase] Configured.');
+} else {
+  console.warn(`[Supabase] Not configured. ${supabaseConfigStatus.message}`);
+}
+
+const crypto = require('crypto');
 const db = require('./database/db');
 const exporter = require('./export/exporter');
 const { autoUpdater } = require('electron-updater');
 const log = require('electron-log');
+
+// Cloud Sync module
+let cloudSync = null;
+try {
+  const CloudSync = require('./sync/cloud-sync');
+  cloudSync = new CloudSync(db, app, envPath, defaultConfigPath);
+} catch (error) {
+  console.warn('[Main] Failed to load CloudSync module:', error.message);
+  cloudSync = null;
+}
 
 // ── electron-log: route all updater events to a dedicated log file ──────────
 // Log path: %APPDATA%\inventory-management-system\logs\updater.log
@@ -16,16 +69,16 @@ log.transports.file.level = 'info';
 log.transports.console.level = false;
 autoUpdater.logger = log;
 
-// Load environment variables (.env) safely based on app packaging state
-const envPath = app.isPackaged
-  ? path.join(process.resourcesPath, '.env')
-  : path.join(__dirname, '..', '.env');
+// Global main-process crash guards so transient exceptions never kill the app silently
+process.on('uncaughtException', (err) => {
+  console.error('[Main] Uncaught Exception:', err);
+  try { log.error('[Main] Uncaught Exception:', err); } catch (_) {}
+});
 
-if (fs.existsSync(envPath)) {
-  dotenv.config({ path: envPath });
-} else {
-  dotenv.config();
-}
+process.on('unhandledRejection', (reason) => {
+  console.error('[Main] Unhandled Rejection:', reason);
+  try { log.error('[Main] Unhandled Rejection:', reason); } catch (_) {}
+});
 
 // Prevent GPU/disk cache collision errors on Windows
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
@@ -50,11 +103,18 @@ let isQuitting = false;
 let mainWindow;
 let findProductWindow = null;
 
+process.on('uncaughtException', (err) => {
+  log.error('[Main] Uncaught Exception:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  log.error('[Main] Unhandled Rejection:', reason);
+});
+
 function openFindProductWindow(context) {
   if (findProductWindow && !findProductWindow.isDestroyed()) {
     if (findProductWindow.isMinimized()) findProductWindow.restore();
     findProductWindow.show();
-    findProductWindow.setAlwaysOnTop(true);
     findProductWindow.focus();
     findProductWindow.webContents.send('refresh-products', context);
     return;
@@ -83,8 +143,8 @@ function openFindProductWindow(context) {
     minWidth: 840,
     minHeight: 500,
     center: true,
-    parent: null,
-    alwaysOnTop: true,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+    alwaysOnTop: false,
     backgroundColor: '#ffffff',
     title: 'Find Product (F1) - Shahzaib Traders',
     icon: iconPath,
@@ -118,6 +178,10 @@ function openFindProductWindow(context) {
 
   findProductWindow.on('closed', () => {
     findProductWindow = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
 }
 
@@ -385,6 +449,53 @@ function createWindow() {
     mainWindow = null;
   });
 
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    log.error('[Main] Renderer process gone:', details);
+    if (mainWindow && !mainWindow.isDestroyed() && details.reason !== 'clean-exit') {
+      dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Window Recovered',
+        message: 'The display process encountered an error and needs to reload.',
+        buttons: ['Reload Now']
+      }).then(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload();
+      }).catch(() => {});
+    }
+  });
+
+  mainWindow.on('unresponsive', () => {
+    log.warn('[Main] Main window became unresponsive');
+  });
+
+  mainWindow.on('responsive', () => {
+    log.info('[Main] Main window became responsive again');
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    log.error('[MainWindow] Renderer process gone:', details);
+    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.reload();
+    }
+  });
+
+  mainWindow.on('unresponsive', () => {
+    log.warn('[MainWindow] Window became unresponsive.');
+  });
+
+  // Renderer crash / freeze recovery guards
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Main] Renderer process gone:', details);
+    try { log.error('[Main] Renderer process gone:', details); } catch (_) {}
+    if (!isQuitting && details?.reason !== 'clean-exit' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.reload();
+    }
+  });
+
+  mainWindow.on('unresponsive', () => {
+    console.warn('[Main] Main window became unresponsive');
+    try { log.warn('[Main] Main window became unresponsive'); } catch (_) {}
+  });
+
   // Initialize auto-updater on main window right after creation
   setupAutoUpdate(mainWindow);
 }
@@ -394,6 +505,17 @@ app.whenReady().then(() => {
   const dbPath = getDbFilePath();
   console.log('SQLite Database Path:', dbPath);
   db.initDatabase(dbPath);
+
+  // Make cloudSync available globally for database hooks
+  if (cloudSync) {
+    global.cloudSync = cloudSync;
+    console.log('[Main] Cloud sync enabled and available globally');
+
+    // Start periodic sync every 60 seconds.
+    cloudSync.startSync(60000);
+  } else {
+    console.log('[Main] Cloud sync not available, sync hooks will be skipped');
+  }
 
   createWindow();
 
@@ -740,10 +862,143 @@ app.whenReady().then(() => {
     }
   });
 
+  // ============================================
+  // CLOUD SYNC IPC HANDLERS
+  // ============================================
+  ipcMain.handle('cloud-sync:get-status', async () => {
+    try {
+      if (!cloudSync) {
+        return { enabled: false, message: 'Cloud sync module not loaded' };
+      }
+      return cloudSync.getSyncStatus();
+    } catch (error) {
+      console.error('[CloudSync] Error getting sync status:', error.message);
+      return { enabled: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('supabase-settings:get', async () => {
+    try {
+      return {
+        success: true,
+        ...getSupabaseValues(envPath, settingsPath, defaultConfigPath),
+      };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('supabase-settings:save', async (_event, input) => {
+    try {
+      const { url, anonKey } = normalizeSupabaseSettings(input || {});
+      saveSupabaseSettings(settingsPath, { url, anonKey }, getDefaultConfigVersion(defaultConfigPath));
+      if (cloudSync) cloudSync.refreshSupabaseConfig();
+      return { success: true, message: 'Supabase settings saved.' };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('supabase-settings:clear', async () => {
+    try {
+      resetSupabaseSettings(settingsPath, defaultConfigPath);
+      if (cloudSync) cloudSync.refreshSupabaseConfig();
+      return {
+        success: true,
+        message: 'Supabase settings reset to defaults.',
+        ...getSupabaseValues(envPath, settingsPath, defaultConfigPath),
+      };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('desktop-admin-credentials:get', async () => {
+    try {
+      const { email, password } = getDesktopAdminCredentials(settingsPath);
+      return { success: true, email, configured: Boolean(email && password) };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('desktop-admin-credentials:save', async (_event, input) => {
+    try {
+      const credentials = saveDesktopAdminCredentials(
+        settingsPath,
+        input?.email,
+        input?.password,
+      );
+      if (cloudSync) cloudSync.refreshSupabaseConfig();
+      return { success: true, ...credentials, message: 'Desktop admin credentials saved.' };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('supabase-settings:reset-to-default', async () => {
+    try {
+      resetSupabaseSettings(settingsPath, defaultConfigPath);
+      if (cloudSync) cloudSync.refreshSupabaseConfig();
+      return {
+        success: true,
+        message: 'Supabase settings reset to defaults.',
+        ...getSupabaseValues(envPath, settingsPath, defaultConfigPath),
+      };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('cloud-sync:test-connection', async () => {
+    if (!cloudSync) {
+      return { success: false, message: 'Cloud sync module not loaded.' };
+    }
+    return cloudSync.testConnection();
+  });
+
+  ipcMain.handle('cloud-sync:full-resync', async () => {
+    try {
+      if (!cloudSync) {
+        return { success: false, message: 'Cloud sync module not loaded' };
+      }
+      return await cloudSync.fullResync();
+    } catch (error) {
+      console.error('[CloudSync] Full resync error:', error.message);
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('cloud-sync:trigger-sync', async () => {
+    try {
+      if (!cloudSync) {
+        return { success: false, message: 'Cloud sync module not loaded' };
+      }
+      return await cloudSync.syncNow();
+    } catch (error) {
+      console.error('[CloudSync] Trigger sync error:', error.message);
+      return { success: false, message: error.message };
+    }
+  });
+
+  ipcMain.handle('cloud-sync:clear-pending', async () => {
+    try {
+      if (!cloudSync) {
+        return { success: false, message: 'Cloud sync module not loaded' };
+      }
+
+      return await cloudSync.clearPending();
+    } catch (error) {
+      console.error('[CloudSync] Clear pending error:', error.message);
+      return { success: false, message: error.message };
+    }
+  });
+
   ipcMain.handle('change-app-pin', async (_event, { currentPin, newPin }) => {
     if (!checkPinMatch(currentPin)) {
       return { success: false, message: 'Current PIN is incorrect. Please re-enter current PIN.' };
     }
+
     const cleanNewPin = String(newPin || '').trim();
     if (!/^\d{4}$/.test(cleanNewPin)) {
       return { success: false, message: 'New PIN must be exactly 4 digits (0-9).' };
@@ -820,10 +1075,9 @@ app.whenReady().then(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('product-selected-from-window', product);
     }
-    // Keep Find Product window open, visible, on top, and focused so user can add multiple items continuously
+    // Keep Find Product window open and focused so user can add multiple items continuously
     if (findProductWindow && !findProductWindow.isDestroyed()) {
       findProductWindow.show();
-      findProductWindow.setAlwaysOnTop(true);
       findProductWindow.focus();
     }
   });
@@ -836,6 +1090,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   isQuitting = true;
   try {
+    lanServer.stopLanServer();
     db.closeDatabase();
   } catch (err) {
     log.error('Error closing database on quit:', err);

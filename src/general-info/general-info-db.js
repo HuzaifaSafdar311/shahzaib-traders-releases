@@ -7,6 +7,16 @@ let jsonStore = null;
 let saveJsonFn = null;
 let checkpointFn = null;
 
+function queueAccountSync(id, updatedAt = new Date().toISOString()) {
+  try {
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(`@accounts:${id}`, 'upsert', updatedAt);
+    }
+  } catch (error) {
+    console.warn('[CloudSync] Failed to queue account record:', error.message);
+  }
+}
+
 function initGeneralInfo(dbInstance, isFallback, jsonData, saveJsonCallback, checkpointCallback) {
   db = dbInstance;
   isJson = isFallback;
@@ -60,7 +70,10 @@ function initGeneralInfo(dbInstance, isFallback, jsonData, saveJsonCallback, che
       name TEXT NOT NULL,
       code TEXT DEFAULT '',
       status TEXT DEFAULT 'Active',
-      createdAt TEXT NOT NULL
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL DEFAULT '',
+      deleted INTEGER NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS areas (
@@ -651,6 +664,7 @@ function deletePartyType(id) {
 function getParties() {
   if (isJson) {
     return [...(jsonStore.parties || [])]
+      .filter(p => !p.deleted)
       .map(p => ({
         ...p,
         openingBalance: Number(p.openingBalance) || 0,
@@ -659,7 +673,7 @@ function getParties() {
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }
   if (!db) throw new Error('Database not initialized');
-  return db.prepare('SELECT *, COALESCE(currentBalance, openingBalance, 0) as currentBalance FROM parties ORDER BY name ASC').all();
+  return db.prepare('SELECT *, COALESCE(currentBalance, openingBalance, 0) as currentBalance FROM parties WHERE COALESCE(deleted, 0) = 0 ORDER BY name ASC').all();
 }
 
 function addParty(party) {
@@ -690,6 +704,7 @@ function addParty(party) {
   if (isJson) {
     jsonStore.parties.push(record);
     if (saveJsonFn) saveJsonFn();
+    queueAccountSync(record.id, record.updatedAt || record.createdAt);
     return { success: true, data: record };
   }
 
@@ -706,6 +721,7 @@ function addParty(party) {
     record.status, record.createdAt
   );
   if (checkpointFn) checkpointFn();
+  queueAccountSync(record.id, record.updatedAt || record.createdAt);
   return { success: true, data: record };
 }
 
@@ -750,7 +766,8 @@ function updateParty(party) {
     ntn: (party.ntn || '').trim(),
     openingBalance: newOpening,
     currentBalance: newCurrent,
-    status: party.status || 'Active'
+    status: party.status || 'Active',
+    deleted: false
   };
 
   if (isJson) {
@@ -758,6 +775,7 @@ function updateParty(party) {
     if (idx !== -1) {
       jsonStore.parties[idx] = { ...jsonStore.parties[idx], ...updated };
       if (saveJsonFn) saveJsonFn();
+      queueAccountSync(updated.id, updated.updatedAt);
     }
     return { success: true, data: updated };
   }
@@ -765,7 +783,7 @@ function updateParty(party) {
   if (!db) throw new Error('Database not initialized');
   const stmt = db.prepare(`
     UPDATE parties
-    SET name = ?, partyTypeId = ?, partyTypeName = ?, contactPerson = ?, phone = ?, email = ?, provinceId = ?, provinceName = ?, areaId = ?, areaName = ?, city = ?, address = ?, ntn = ?, openingBalance = ?, currentBalance = ?, status = ?
+    SET name = ?, partyTypeId = ?, partyTypeName = ?, contactPerson = ?, phone = ?, email = ?, provinceId = ?, provinceName = ?, areaId = ?, areaName = ?, city = ?, address = ?, ntn = ?, openingBalance = ?, currentBalance = ?, status = ?, deleted = 0
     WHERE id = ?
   `);
   stmt.run(
@@ -776,20 +794,28 @@ function updateParty(party) {
     updated.openingBalance, updated.currentBalance, updated.status, updated.id
   );
   if (checkpointFn) checkpointFn();
+  queueAccountSync(updated.id, updated.updatedAt);
   return { success: true, data: updated };
 }
 
 function deleteParty(id) {
   if (isJson) {
-    jsonStore.parties = (jsonStore.parties || []).filter(p => p.id !== id);
+    const party = (jsonStore.parties || []).find(p => p.id === id);
+    if (party) {
+      party.deleted = true;
+      party.updatedAt = new Date().toISOString();
+      queueAccountSync(party.id, party.updatedAt);
+    }
     if (saveJsonFn) saveJsonFn();
     return { success: true };
   }
 
   if (!db) throw new Error('Database not initialized');
-  const stmt = db.prepare('DELETE FROM parties WHERE id = ?');
-  stmt.run(id);
+  const stmt = db.prepare('UPDATE parties SET deleted = 1, updatedAt = ? WHERE id = ?');
+  const updatedAt = new Date().toISOString();
+  const result = stmt.run(updatedAt, id);
   if (checkpointFn) checkpointFn();
+  if (result.changes > 0) queueAccountSync(id, updatedAt);
   return { success: true };
 }
 
@@ -816,15 +842,17 @@ function updatePartyBalance(partyId, deltaBalance) {
       }
       p.currentBalance = Math.round((Number(p.currentBalance || 0) + num) * 100) / 100;
       if (saveJsonFn) saveJsonFn();
+      queueAccountSync(p.id);
     }
     return;
   }
   if (!db) throw new Error('Database not initialized');
-  db.prepare(`
+  const result = db.prepare(`
     UPDATE parties
     SET currentBalance = ROUND(COALESCE(currentBalance, openingBalance, 0) + ?, 2)
     WHERE id = ?
   `).run(num, String(partyId));
+  if (result.changes > 0) queueAccountSync(String(partyId));
 }
 
 module.exports = {

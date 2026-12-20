@@ -81,6 +81,401 @@ function tableHasColumn(db, tableName, columnName) {
   }
 }
 
+function tableHasTable(db, tableName) {
+  try {
+    return Boolean(
+      db.prepare(`
+        SELECT 1
+        FROM sqlite_master
+        WHERE type = 'table' AND name = ?
+      `).get(tableName),
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+function queueAdminSync(resource, id, operation = 'upsert', updatedAt = new Date().toISOString()) {
+  try {
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(`@${resource}:${id}`, operation, updatedAt);
+    }
+  } catch (error) {
+    console.warn('[CloudSync] Failed to queue admin record:', error.message);
+  }
+}
+
+function initializeAdminSyncSchema(db) {
+  const timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+  for (const [table, column, definition] of [
+    ['parties', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
+    ['parties', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['parties', 'updated_by', "TEXT NOT NULL DEFAULT ''"],
+    ['accounts_vouchers', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
+    ['accounts_vouchers', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['accounts_vouchers', 'updated_by', "TEXT NOT NULL DEFAULT ''"],
+    ['sales', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['purchases', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['sales_returns', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+  ]) {
+    if (!tableHasColumn(db, table, column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id TEXT NOT NULL UNIQUE,
+      op TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      attempts INTEGER DEFAULT 0,
+      last_error TEXT DEFAULT NULL,
+      updated_at TEXT,
+      next_retry_at TEXT DEFAULT NULL
+    );
+
+    UPDATE parties SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
+    WHERE updatedAt = '';
+    UPDATE accounts_vouchers SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
+    WHERE updatedAt = '';
+
+    CREATE TABLE IF NOT EXISTS sync_state (
+      table_name TEXT PRIMARY KEY,
+      last_pulled_at TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_ledger_entries (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      entry_date TEXT NOT NULL,
+      voucher_no TEXT NOT NULL DEFAULT '',
+      entry_type TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      debit REAL NOT NULL DEFAULT 0,
+      credit REAL NOT NULL DEFAULT 0,
+      balance REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT '',
+      deleted INTEGER NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT ''
+    );
+
+    DROP TRIGGER IF EXISTS trg_admin_accounts_insert;
+    DROP TRIGGER IF EXISTS trg_admin_accounts_update;
+    DROP TRIGGER IF EXISTS trg_admin_accounts_delete;
+    DROP TRIGGER IF EXISTS trg_admin_vouchers_insert;
+    DROP TRIGGER IF EXISTS trg_admin_vouchers_update;
+    DROP TRIGGER IF EXISTS trg_admin_vouchers_delete;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_accounts_insert
+    AFTER INSERT ON parties
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@accounts:' || NEW.id, 'upsert', datetime('now'), COALESCE(NULLIF(NEW.updatedAt, ''), ${timestamp}), 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_accounts_update
+    AFTER UPDATE ON parties
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE parties SET updatedAt = ${timestamp} WHERE id = NEW.id;
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@accounts:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_accounts_delete
+    AFTER DELETE ON parties
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@accounts:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_vouchers_insert
+    AFTER INSERT ON accounts_vouchers
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@' || lower(NEW.voucherType) || ':' || NEW.id, 'upsert', datetime('now'), COALESCE(NULLIF(NEW.updatedAt, ''), ${timestamp}), 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_vouchers_update
+    AFTER UPDATE ON accounts_vouchers
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE accounts_vouchers SET updatedAt = ${timestamp} WHERE id = NEW.id;
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      SELECT '@' || lower(OLD.voucherType) || ':' || NEW.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL
+      WHERE OLD.voucherType <> NEW.voucherType
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@' || lower(NEW.voucherType) || ':' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_vouchers_delete
+    AFTER DELETE ON accounts_vouchers
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@' || lower(OLD.voucherType) || ':' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_sales_insert
+    AFTER INSERT ON sales
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_sales_update
+    AFTER UPDATE ON sales
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_sales_delete
+    AFTER DELETE ON sales
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_insert
+    AFTER INSERT ON purchases
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_update
+    AFTER UPDATE ON purchases
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_delete
+    AFTER DELETE ON purchases
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_admin_returns_insert
+    AFTER INSERT ON sales_returns
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_returns_update
+    AFTER UPDATE ON sales_returns
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'upsert', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_returns_delete
+    AFTER DELETE ON sales_returns
+    BEGIN
+      INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
+      VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
+      ON CONFLICT(product_id) DO UPDATE SET
+        op = 'delete', created_at = datetime('now'), updated_at = excluded.updated_at,
+        attempts = 0, next_retry_at = NULL, last_error = NULL;
+    END;
+  `);
+}
+
+function createSyncQueueTriggers(db) {
+  db.exec(`
+      DROP TRIGGER IF EXISTS trg_products_queue_insert;
+      DROP TRIGGER IF EXISTS trg_products_queue_update;
+      DROP TRIGGER IF EXISTS trg_products_queue_delete;
+
+      CREATE TRIGGER trg_products_queue_insert
+      AFTER INSERT ON products
+      BEGIN
+        UPDATE products
+        SET synced = 0,
+            updatedAt = COALESCE(updatedAt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        WHERE id = NEW.id;
+
+        INSERT INTO sync_queue (
+          product_id,
+          op,
+          created_at,
+          updated_at,
+          attempts,
+          next_retry_at,
+          last_error
+        )
+        SELECT
+          NEW.id,
+          'upsert',
+          datetime('now'),
+          updatedAt,
+          0,
+          NULL,
+          NULL
+        FROM products
+        WHERE id = NEW.id
+        ON CONFLICT(product_id) DO UPDATE SET
+          op = excluded.op,
+          created_at = datetime('now'),
+          updated_at = excluded.updated_at,
+          attempts = 0,
+          next_retry_at = NULL,
+          last_error = NULL;
+      END;
+
+      CREATE TRIGGER trg_products_queue_update
+      AFTER UPDATE ON products
+      WHEN
+        OLD.code IS NOT NEW.code OR
+        OLD.barcode IS NOT NEW.barcode OR
+        OLD.additionalCode IS NOT NEW.additionalCode OR
+        OLD.categoryId IS NOT NEW.categoryId OR
+        OLD.categoryName IS NOT NEW.categoryName OR
+        OLD.subCategoryId IS NOT NEW.subCategoryId OR
+        OLD.subCategoryName IS NOT NEW.subCategoryName OR
+        OLD.titleEng IS NOT NEW.titleEng OR
+        OLD.titleUrdu IS NOT NEW.titleUrdu OR
+        OLD.packingType IS NOT NEW.packingType OR
+        OLD.unitId IS NOT NEW.unitId OR
+        OLD.unitName IS NOT NEW.unitName OR
+        OLD.packSize IS NOT NEW.packSize OR
+        OLD.purchasePrice IS NOT NEW.purchasePrice OR
+        OLD.profitMargin IS NOT NEW.profitMargin OR
+        OLD.retailPrice IS NOT NEW.retailPrice OR
+        OLD.wholesalePrice IS NOT NEW.wholesalePrice OR
+        OLD.averageCost IS NOT NEW.averageCost OR
+        OLD.minStock IS NOT NEW.minStock OR
+        OLD.reorderLevel IS NOT NEW.reorderLevel OR
+        OLD.stockQty IS NOT NEW.stockQty OR
+        OLD.location IS NOT NEW.location OR
+        OLD.productType IS NOT NEW.productType OR
+        OLD.taxPercent IS NOT NEW.taxPercent OR
+        OLD.shortCode IS NOT NEW.shortCode OR
+        OLD.shortLabel IS NOT NEW.shortLabel OR
+        OLD.description IS NOT NEW.description OR
+        OLD.useBatchExpiry IS NOT NEW.useBatchExpiry OR
+        OLD.loosePackSize IS NOT NEW.loosePackSize OR
+        OLD.inActive IS NOT NEW.inActive OR
+        OLD.purchasePricingMode IS NOT NEW.purchasePricingMode OR
+        OLD.purchaseDiscountPercent IS NOT NEW.purchaseDiscountPercent OR
+        OLD.companyDiscountPercent IS NOT NEW.companyDiscountPercent OR
+        OLD.effectiveCost IS NOT NEW.effectiveCost OR
+        OLD.listPrice IS NOT NEW.listPrice OR
+        OLD.price_updated_at IS NOT NEW.price_updated_at OR
+        OLD.updatedAt IS NOT NEW.updatedAt
+      BEGIN
+        UPDATE products
+        SET synced = 0,
+            updatedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = NEW.id;
+
+        INSERT INTO sync_queue (
+          product_id,
+          op,
+          created_at,
+          updated_at,
+          attempts,
+          next_retry_at,
+          last_error
+        )
+        SELECT
+          NEW.id,
+          'upsert',
+          datetime('now'),
+          updatedAt,
+          0,
+          NULL,
+          NULL
+        FROM products
+        WHERE id = NEW.id
+        ON CONFLICT(product_id) DO UPDATE SET
+          op = excluded.op,
+          created_at = datetime('now'),
+          updated_at = excluded.updated_at,
+          attempts = 0,
+          next_retry_at = NULL,
+          last_error = NULL;
+      END;
+
+      CREATE TRIGGER trg_products_queue_delete
+      AFTER DELETE ON products
+      BEGIN
+        INSERT INTO sync_queue (
+          product_id,
+          op,
+          created_at,
+          updated_at,
+          attempts,
+          next_retry_at,
+          last_error
+        )
+        VALUES (
+          OLD.id,
+          'delete',
+          datetime('now'),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          0,
+          NULL,
+          NULL
+        )
+        ON CONFLICT(product_id) DO UPDATE SET
+          op = excluded.op,
+          created_at = datetime('now'),
+          updated_at = excluded.updated_at,
+          attempts = 0,
+          next_retry_at = NULL,
+          last_error = NULL;
+      END;
+  `);
+}
+
 function runAdditiveMigrations(db, dbPath) {
   let currentVersion = 0;
   try {
@@ -309,6 +704,369 @@ function runAdditiveMigrations(db, dbPath) {
       db.exec('PRAGMA user_version = 7;');
     } catch (e) {
       console.warn('Could not update PRAGMA user_version to 7:', e.message);
+    }
+  }
+
+  // Version 8: price_updated_at column for tracking when product prices last changed
+  // Used by LAN Sync Server /api/price-updates endpoint for employee mobile apps
+  if (currentVersion < 8) {
+    try {
+      if (!tableHasColumn(db, 'products', 'price_updated_at')) {
+        db.exec("ALTER TABLE products ADD COLUMN price_updated_at TEXT DEFAULT NULL;");
+      }
+      // Backfill existing rows: set price_updated_at = updatedAt (best effort)
+      try {
+        db.exec("UPDATE products SET price_updated_at = updatedAt WHERE price_updated_at IS NULL;");
+      } catch (_bkErr) {}
+    } catch (e) {
+      console.warn('Migration v8 (products.price_updated_at) note:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 8;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 8:', e.message);
+    }
+  }
+
+  // Version 9: Cloud Sync outbox table for Supabase synchronization
+  if (currentVersion < 9) {
+    try {
+      // Create sync_outbox table for tracking changes to sync with Supabase
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          product_id TEXT NOT NULL,
+          op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+          created_at TEXT DEFAULT (datetime('now')),
+          attempts INTEGER DEFAULT 0,
+          last_error TEXT DEFAULT NULL
+        )
+      `);
+
+      // Index for efficient querying
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sync_outbox_created_at ON sync_outbox(created_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sync_outbox_attempts ON sync_outbox(attempts)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sync_outbox_product_id ON sync_outbox(product_id)');
+
+      // Create sync_status table for tracking sync state
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sync_status (
+          key TEXT PRIMARY KEY,
+          value TEXT,
+          updated_at TEXT DEFAULT (datetime('now'))
+        )
+      `);
+
+      // Initialize sync status
+      db.exec(`
+        INSERT OR REPLACE INTO sync_status (key, value) VALUES
+        ('last_sync_time', NULL),
+        ('last_sync_success', NULL),
+        ('pending_count', '0'),
+        ('full_sync_completed', '0')
+      `);
+    } catch (e) {
+      console.warn('Migration v9 (sync_outbox) failed:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 9;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 9:', e.message);
+    }
+  }
+
+  // Version 10: durable offline-first sync metadata
+  if (currentVersion < 10) {
+    try {
+      if (!tableHasColumn(db, 'products', 'synced')) {
+        db.exec('ALTER TABLE products ADD COLUMN synced INTEGER NOT NULL DEFAULT 1;');
+      }
+
+      if (!tableHasColumn(db, 'sync_outbox', 'updated_at')) {
+        db.exec('ALTER TABLE sync_outbox ADD COLUMN updated_at TEXT;');
+      }
+      if (!tableHasColumn(db, 'sync_outbox', 'next_retry_at')) {
+        db.exec('ALTER TABLE sync_outbox ADD COLUMN next_retry_at TEXT DEFAULT NULL;');
+      }
+
+      db.exec(`
+        UPDATE sync_outbox
+        SET updated_at = COALESCE(updated_at, created_at, datetime('now'))
+        WHERE updated_at IS NULL;
+      `);
+
+      db.exec(`
+        DELETE FROM sync_outbox
+        WHERE id NOT IN (
+          SELECT MAX(id)
+          FROM sync_outbox
+          GROUP BY product_id
+        );
+      `);
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_sync_outbox_product_id
+        ON sync_outbox(product_id);
+      `);
+      db.exec(`
+        INSERT OR REPLACE INTO sync_status (key, value)
+        VALUES ('sync_state', 'Pending');
+      `);
+
+      db.exec(`
+        DROP TRIGGER IF EXISTS trg_products_queue_insert;
+        DROP TRIGGER IF EXISTS trg_products_queue_update;
+        DROP TRIGGER IF EXISTS trg_products_queue_delete;
+
+        CREATE TRIGGER trg_products_queue_insert
+        AFTER INSERT ON products
+        BEGIN
+          UPDATE products
+          SET synced = 0,
+              updatedAt = COALESCE(updatedAt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+          WHERE id = NEW.id;
+
+          INSERT INTO sync_outbox (
+            product_id,
+            op,
+            created_at,
+            updated_at,
+            attempts,
+            next_retry_at,
+            last_error
+          )
+          SELECT
+            NEW.id,
+            'upsert',
+            datetime('now'),
+            updatedAt,
+            0,
+            NULL,
+            NULL
+          FROM products
+          WHERE id = NEW.id
+          ON CONFLICT(product_id) DO UPDATE SET
+            op = excluded.op,
+            created_at = datetime('now'),
+            updated_at = excluded.updated_at,
+            attempts = 0,
+            next_retry_at = NULL,
+            last_error = NULL;
+        END;
+
+        CREATE TRIGGER trg_products_queue_update
+        AFTER UPDATE ON products
+        WHEN
+          OLD.code IS NOT NEW.code OR
+          OLD.barcode IS NOT NEW.barcode OR
+          OLD.additionalCode IS NOT NEW.additionalCode OR
+          OLD.categoryId IS NOT NEW.categoryId OR
+          OLD.categoryName IS NOT NEW.categoryName OR
+          OLD.subCategoryId IS NOT NEW.subCategoryId OR
+          OLD.subCategoryName IS NOT NEW.subCategoryName OR
+          OLD.titleEng IS NOT NEW.titleEng OR
+          OLD.titleUrdu IS NOT NEW.titleUrdu OR
+          OLD.packingType IS NOT NEW.packingType OR
+          OLD.unitId IS NOT NEW.unitId OR
+          OLD.unitName IS NOT NEW.unitName OR
+          OLD.packSize IS NOT NEW.packSize OR
+          OLD.purchasePrice IS NOT NEW.purchasePrice OR
+          OLD.profitMargin IS NOT NEW.profitMargin OR
+          OLD.retailPrice IS NOT NEW.retailPrice OR
+          OLD.wholesalePrice IS NOT NEW.wholesalePrice OR
+          OLD.averageCost IS NOT NEW.averageCost OR
+          OLD.minStock IS NOT NEW.minStock OR
+          OLD.reorderLevel IS NOT NEW.reorderLevel OR
+          OLD.stockQty IS NOT NEW.stockQty OR
+          OLD.location IS NOT NEW.location OR
+          OLD.productType IS NOT NEW.productType OR
+          OLD.taxPercent IS NOT NEW.taxPercent OR
+          OLD.shortCode IS NOT NEW.shortCode OR
+          OLD.shortLabel IS NOT NEW.shortLabel OR
+          OLD.description IS NOT NEW.description OR
+          OLD.useBatchExpiry IS NOT NEW.useBatchExpiry OR
+          OLD.loosePackSize IS NOT NEW.loosePackSize OR
+          OLD.inActive IS NOT NEW.inActive OR
+          OLD.purchasePricingMode IS NOT NEW.purchasePricingMode OR
+          OLD.purchaseDiscountPercent IS NOT NEW.purchaseDiscountPercent OR
+          OLD.companyDiscountPercent IS NOT NEW.companyDiscountPercent OR
+          OLD.effectiveCost IS NOT NEW.effectiveCost OR
+          OLD.listPrice IS NOT NEW.listPrice OR
+          OLD.price_updated_at IS NOT NEW.price_updated_at OR
+          OLD.updatedAt IS NOT NEW.updatedAt
+        BEGIN
+          UPDATE products
+          SET synced = 0,
+              updatedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE id = NEW.id;
+
+          INSERT INTO sync_outbox (
+            product_id,
+            op,
+            created_at,
+            updated_at,
+            attempts,
+            next_retry_at,
+            last_error
+          )
+          SELECT
+            NEW.id,
+            'upsert',
+            datetime('now'),
+            updatedAt,
+            0,
+            NULL,
+            NULL
+          FROM products
+          WHERE id = NEW.id
+          ON CONFLICT(product_id) DO UPDATE SET
+            op = excluded.op,
+            created_at = datetime('now'),
+            updated_at = excluded.updated_at,
+            attempts = 0,
+            next_retry_at = NULL,
+            last_error = NULL;
+        END;
+
+        CREATE TRIGGER trg_products_queue_delete
+        AFTER DELETE ON products
+        BEGIN
+          INSERT INTO sync_outbox (
+            product_id,
+            op,
+            created_at,
+            updated_at,
+            attempts,
+            next_retry_at,
+            last_error
+          )
+          VALUES (
+            OLD.id,
+            'delete',
+            datetime('now'),
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            0,
+            NULL,
+            NULL
+          )
+          ON CONFLICT(product_id) DO UPDATE SET
+            op = excluded.op,
+            created_at = datetime('now'),
+            updated_at = excluded.updated_at,
+            attempts = 0,
+            next_retry_at = NULL,
+            last_error = NULL;
+        END;
+      `);
+    } catch (e) {
+      console.warn('Migration v10 (offline sync metadata) failed:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 10;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 10:', e.message);
+    }
+  }
+
+  // Version 11: explicit sync_queue name for durable offline writes
+  if (currentVersion < 11) {
+    try {
+      const hasSyncQueue = tableHasTable(db, 'sync_queue');
+      const hasLegacyOutbox = tableHasTable(db, 'sync_outbox');
+
+      if (!hasSyncQueue && hasLegacyOutbox) {
+        db.exec(`
+          DROP TRIGGER IF EXISTS trg_products_queue_insert;
+          DROP TRIGGER IF EXISTS trg_products_queue_update;
+          DROP TRIGGER IF EXISTS trg_products_queue_delete;
+
+          CREATE TABLE sync_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id TEXT NOT NULL,
+            op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+            created_at TEXT DEFAULT (datetime('now')),
+            attempts INTEGER DEFAULT 0,
+            last_error TEXT DEFAULT NULL,
+            updated_at TEXT,
+            next_retry_at TEXT DEFAULT NULL
+          );
+          INSERT INTO sync_queue (
+            product_id,
+            op,
+            created_at,
+            attempts,
+            last_error,
+            updated_at,
+            next_retry_at
+          )
+          SELECT
+            product_id,
+            op,
+            created_at,
+            attempts,
+            last_error,
+            updated_at,
+            next_retry_at
+          FROM sync_outbox;
+          DROP TABLE sync_outbox;
+        `);
+      } else if (!hasSyncQueue) {
+        db.exec(`
+          CREATE TABLE sync_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id TEXT NOT NULL,
+            op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+            created_at TEXT DEFAULT (datetime('now')),
+            attempts INTEGER DEFAULT 0,
+            last_error TEXT DEFAULT NULL,
+            updated_at TEXT,
+            next_retry_at TEXT DEFAULT NULL
+          );
+        `);
+      }
+
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_sync_queue_product_id
+        ON sync_queue(product_id);
+        CREATE INDEX IF NOT EXISTS idx_sync_queue_created_at
+        ON sync_queue(created_at);
+        CREATE INDEX IF NOT EXISTS idx_sync_queue_next_retry_at
+        ON sync_queue(next_retry_at);
+      `);
+
+      db.exec(`
+        UPDATE sync_queue
+        SET updated_at = COALESCE(updated_at, created_at, datetime('now'))
+        WHERE updated_at IS NULL;
+      `);
+    } catch (e) {
+      console.warn('Migration v11 (sync_queue) failed:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 11;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 11:', e.message);
+    }
+  }
+
+  // Version 12: bind product triggers to the explicit sync_queue table
+  if (currentVersion < 12) {
+    try {
+      if (!tableHasTable(db, 'sync_queue')) {
+        throw new Error('sync_queue table is missing');
+      }
+      createSyncQueueTriggers(db);
+    } catch (e) {
+      console.warn('Migration v12 (sync_queue triggers) failed:', e.message);
+    }
+
+    try {
+      db.exec('PRAGMA user_version = 12;');
+    } catch (e) {
+      console.warn('Could not update PRAGMA user_version to 12:', e.message);
     }
   }
 }
@@ -586,6 +1344,7 @@ function initDatabase(dbPath) {
     generalInfoDb.initGeneralInfo(dbInstance, isJsonFallback, jsonData, saveJsonData, checkpoint);
     accountsDb.initAccountsDb(dbInstance, isJsonFallback, jsonData, saveJsonData, checkpoint, generalInfoDb);
     tradeFeaturesDb.initTradeFeatures(dbInstance, isJsonFallback, jsonData, saveJsonData);
+    initializeAdminSyncSchema(dbInstance);
     return dbInstance;
   } catch (err) {
     console.warn('SQLite init failed, falling back to JSON database:', err);
@@ -906,7 +1665,8 @@ function saveProduct(p) {
       effectiveCost: actualCost,
       listPrice: listP,
       createdAt: (idx !== -1 ? jsonData.products[idx].createdAt : now),
-      updatedAt: now
+      updatedAt: now,
+      synced: 0
     };
 
     if (idx !== -1) {
@@ -918,7 +1678,23 @@ function saveProduct(p) {
     return { success: true, id, code };
   }
 
-  const existing = !isNew ? dbInstance.prepare('SELECT id FROM products WHERE id = ?').get(id) : null;
+  const existing = !isNew ? dbInstance.prepare('SELECT id, retailPrice, wholesalePrice, purchasePrice, listPrice FROM products WHERE id = ?').get(id) : null;
+  // Track price_updated_at: only bump when a price-related field actually changed
+  let priceUpdatedAt = null;
+  if (existing && !isNew) {
+    const oldRetail = Number(existing.retailPrice || 0);
+    const oldWholesale = Number(existing.wholesalePrice || 0);
+    const oldPurchase = Number(existing.purchasePrice || 0);
+    const oldList = Number(existing.listPrice || 0);
+    const newRetail = Number(finalRetail);
+    const newWholesale = Number(finalWholesale);
+    const newPurchase = Number(actualCost);
+    const newList = Number(listP);
+    const priceChanged = (oldRetail !== newRetail) || (oldWholesale !== newWholesale) || (oldPurchase !== newPurchase) || (oldList !== newList);
+    priceUpdatedAt = priceChanged ? now : (existing.price_updated_at || null);
+  } else {
+    priceUpdatedAt = now;
+  }
   if (existing) {
     const stmt = dbInstance.prepare(`
       UPDATE products SET
@@ -927,7 +1703,7 @@ function saveProduct(p) {
         packSize = ?, purchasePrice = ?, profitMargin = ?, retailPrice = ?, wholesalePrice = ?, averageCost = ?,
         minStock = ?, reorderLevel = ?, stockQty = ?, location = ?, productType = ?, taxPercent = ?,
         shortCode = ?, shortLabel = ?, description = ?, useBatchExpiry = ?, loosePackSize = ?, inActive = ?,
-        purchasePricingMode = ?, purchaseDiscountPercent = ?, companyDiscountPercent = ?, effectiveCost = ?, listPrice = ?, updatedAt = ?
+        purchasePricingMode = ?, purchaseDiscountPercent = ?, companyDiscountPercent = ?, effectiveCost = ?, listPrice = ?, updatedAt = ?, price_updated_at = ?, synced = 0
       WHERE id = ?
     `);
     stmt.run(
@@ -936,7 +1712,7 @@ function saveProduct(p) {
       Number(p.packSize) || 1, actualCost, Number(p.profitMargin) || 0, finalRetail, finalWholesale, actualCost,
       Number(p.minStock) || 0, Number(p.reorderLevel) || 0, Number(p.stockQty) || 0, p.location || '', p.productType || 'Both', Number(p.taxPercent) || 0,
       p.shortCode || '', p.shortLabel || '', p.description || '', p.useBatchExpiry ? 1 : 0, p.loosePackSize ? 1 : 0, p.inActive ? 1 : 0,
-      pricingMode, discPercent, discPercent, actualCost, listP, now,
+      pricingMode, discPercent, discPercent, actualCost, listP, now, priceUpdatedAt,
       existing.id
     );
   } else {
@@ -947,14 +1723,16 @@ function saveProduct(p) {
         packSize, purchasePrice, profitMargin, retailPrice, wholesalePrice, averageCost,
         minStock, reorderLevel, stockQty, location, productType, taxPercent,
         shortCode, shortLabel, description, useBatchExpiry, loosePackSize, inActive,
-        purchasePricingMode, purchaseDiscountPercent, companyDiscountPercent, effectiveCost, listPrice, createdAt, updatedAt
+        purchasePricingMode, purchaseDiscountPercent, companyDiscountPercent, effectiveCost, listPrice, createdAt, updatedAt, price_updated_at, synced
       ) VALUES (
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
@@ -963,10 +1741,22 @@ function saveProduct(p) {
       Number(p.packSize) || 1, actualCost, Number(p.profitMargin) || 0, finalRetail, finalWholesale, actualCost,
       Number(p.minStock) || 0, Number(p.reorderLevel) || 0, Number(p.stockQty) || 0, p.location || '', p.productType || 'Both', Number(p.taxPercent) || 0,
       p.shortCode || '', p.shortLabel || '', p.description || '', p.useBatchExpiry ? 1 : 0, p.loosePackSize ? 1 : 0, p.inActive ? 1 : 0,
-      pricingMode, discPercent, discPercent, actualCost, listP, now, now
+      pricingMode, discPercent, discPercent, actualCost, listP, now, now, priceUpdatedAt, 0
     );
   }
   checkpoint();
+
+  // Add sync outbox entry for Supabase sync (non-blocking)
+  try {
+    // Only add if cloudSync is available globally
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(id, 'upsert', now);
+    }
+  } catch (syncErr) {
+    // Never block product operations on sync errors
+    console.warn('[CloudSync] Failed to add outbox entry:', syncErr.message);
+  }
+
   return { success: true, id, code };
 }
 
@@ -974,10 +1764,30 @@ function deleteProduct(id) {
   if (isJsonFallback) {
     jsonData.products = jsonData.products.filter(p => p.id !== id && p.code !== id);
     saveJsonData();
+
+    // Add sync outbox entry for Supabase sync (non-blocking)
+    try {
+      if (global.cloudSync && global.cloudSync.addToOutbox) {
+        global.cloudSync.addToOutbox(id, 'delete', new Date().toISOString());
+      }
+    } catch (syncErr) {
+      console.warn('[CloudSync] Failed to add outbox entry:', syncErr.message);
+    }
+
     return { success: true };
   }
   dbInstance.prepare('DELETE FROM products WHERE id = ? OR code = ?').run(id, id);
   checkpoint();
+
+  // Add sync outbox entry for Supabase sync (non-blocking)
+  try {
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(id, 'delete', new Date().toISOString());
+    }
+  } catch (syncErr) {
+    console.warn('[CloudSync] Failed to add outbox entry:', syncErr.message);
+  }
+
   return { success: true };
 }
 
@@ -1020,7 +1830,15 @@ function updateProductPrices(idOrCode, prices = {}) {
     prod.companyDiscountPercent = finalCompDisc;
     prod.effectiveCost = finalEff;
     prod.profitMargin = newPP > 0 ? Number((((newRP - newPP) / newPP) * 100).toFixed(1)) : 0;
+    const oldProdRetail = Number(prod.retailPrice || 0);
+    const oldProdWholesale = Number(prod.wholesalePrice || 0);
+    const oldProdPurchase = Number(prod.purchasePrice || 0);
+    const oldProdList = Number(prod.listPrice || 0);
+    const prodPriceChanged = (oldProdRetail !== newRP) || (oldProdWholesale !== newWP) || (oldProdPurchase !== newPP) || (oldProdList !== rawLP);
+    prod.price_updated_at = prodPriceChanged ? now : (prod.price_updated_at || null);
+
     prod.updatedAt = now;
+    prod.synced = 0;
     saveJsonData();
     return { success: true, data: prod };
   }
@@ -1049,6 +1867,14 @@ function updateProductPrices(idOrCode, prices = {}) {
   }
 
   const margin = newPP > 0 ? Number((((newRP - newPP) / newPP) * 100).toFixed(1)) : 0;
+  // Track price_updated_at: only bump when a price-related field actually changed
+  const oldRetail = Number(prod.retailPrice || 0);
+  const oldWholesale = Number(prod.wholesalePrice || 0);
+  const oldPurchase = Number(prod.purchasePrice || 0);
+  const oldList = Number(prod.listPrice || 0);
+  const priceChangedSQL = (oldRetail !== newRP) || (oldWholesale !== newWP) || (oldPurchase !== newPP) || (oldList !== rawLP);
+  const priceUpdatedAtSQL = priceChangedSQL ? now : (prod.price_updated_at || null);
+
 
   dbInstance.prepare(`
     UPDATE products SET
@@ -1061,11 +1887,49 @@ function updateProductPrices(idOrCode, prices = {}) {
       companyDiscountPercent = ?,
       effectiveCost = ?,
       listPrice = ?,
-      updatedAt = ?
+      updatedAt = ?,
+      price_updated_at = ?,
+      synced = 0
     WHERE id = ? OR code = ?
-  `).run(newPP, newWP, newRP, margin, newMode, finalCompDisc, finalCompDisc, finalEff, rawLP, now, prod.id, prod.code);
+  `).run(newPP, newWP, newRP, margin, newMode, finalCompDisc, finalCompDisc, finalEff, rawLP, now, priceUpdatedAtSQL, prod.id, prod.code);
   checkpoint();
+
+  // Add sync outbox entry for Supabase sync (non-blocking)
+  try {
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(prod.id, 'upsert', now);
+    }
+  } catch (syncErr) {
+    // Never block product operations on sync errors
+    console.warn('[CloudSync] Failed to add outbox entry:', syncErr.message);
+  }
+
   return { success: true, id: prod.id, code: prod.code, purchasePrice: newPP, wholesalePrice: newWP, retailPrice: newRP, profitMargin: margin, purchasePricingMode: newMode, purchaseDiscountPercent: finalCompDisc, companyDiscountPercent: finalCompDisc, effectiveCost: finalEff, listPrice: rawLP };
+}
+
+// Get products whose prices were updated on/after the given ISO timestamp string.
+// Used by LAN Sync Server /api/price-updates for employee mobile apps.
+function getProductsWithPriceUpdates(since = '') {
+  if (isJsonFallback) {
+    const cutoff = since ? new Date(since).getTime() : 0;
+    return jsonData.products.filter(p => {
+      const pu = p.price_updated_at || p.updatedAt || p.createdAt;
+      return cutoff === 0 || new Date(pu).getTime() >= cutoff;
+    }).sort((a, b) => {
+      const ta = new Date(a.price_updated_at || a.updatedAt || a.createdAt).getTime();
+      const tb = new Date(b.price_updated_at || b.updatedAt || b.createdAt).getTime();
+      return tb - ta;
+    });
+  }
+  if (!dbInstance) throw new Error('DB not initialized');
+  if (since) {
+    return dbInstance.prepare(
+      'SELECT * FROM products WHERE price_updated_at >= ? OR updatedAt >= ? ORDER BY COALESCE(price_updated_at, updatedAt) DESC'
+    ).all(since, since);
+  }
+  return dbInstance.prepare(
+    'SELECT * FROM products ORDER BY COALESCE(price_updated_at, updatedAt) DESC'
+  ).all();
 }
 
 // ============================================
@@ -1290,6 +2154,7 @@ function savePurchase(purchaseData, items = []) {
     } else if (isRegParty && newCreditAmt > 0) {
       generalInfoDb.updatePartyBalance(purchaseData.partyId, newCreditAmt);
     }
+    queueAdminSync('ledger', id, 'upsert', now);
     return { success: true, id, voucherNo };
   }
 
@@ -1510,6 +2375,7 @@ function savePurchase(purchaseData, items = []) {
 
     dbInstance.exec('COMMIT;');
     checkpoint();
+    queueAdminSync('ledger', id, 'upsert', now);
     return { success: true, id, voucherNo };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -1539,13 +2405,16 @@ function deletePurchase(id) {
       jsonData.purchases = jsonData.purchases.filter(pr => pr.id !== p.id);
       jsonData.purchase_items = jsonData.purchase_items.filter(pi => pi.purchaseId !== p.id);
       saveJsonData();
+      queueAdminSync('ledger', p.id, 'delete');
     }
     return { success: true };
   }
   dbInstance.exec('BEGIN TRANSACTION;');
+  let deletedPurchaseId = null;
   try {
     const p = dbInstance.prepare('SELECT id, partyId, grandTotal, paymentType FROM purchases WHERE id = ? OR voucherNo = ?').get(id, id);
     if (p) {
+      deletedPurchaseId = p.id;
       const isRegPartySql = isRegisteredPartySql(p.partyId);
       const wasCashSql = String(p.paymentType || 'Credit').toLowerCase() === 'cash';
       if (isRegPartySql && !wasCashSql && Number(p.grandTotal) > 0) {
@@ -1588,6 +2457,7 @@ function deletePurchase(id) {
     }
     dbInstance.exec('COMMIT;');
     checkpoint();
+    if (deletedPurchaseId) queueAdminSync('ledger', deletedPurchaseId, 'delete');
     return { success: true };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -1776,6 +2646,7 @@ function saveSale(saleData, items = []) {
     } else if (isRegParty && (Number(saleRecord.balanceDue) || 0) !== 0) {
       generalInfoDb.updatePartyBalance(saleRecord.partyId, Number(saleRecord.balanceDue) || 0);
     }
+    queueAdminSync('ledger', id, 'upsert', now);
     return { success: true, id, voucherNo };
   }
 
@@ -1929,6 +2800,7 @@ function saveSale(saleData, items = []) {
 
     dbInstance.exec('COMMIT;');
     checkpoint();
+    queueAdminSync('ledger', actualSaleId, 'upsert', now);
     return { success: true, id: actualSaleId, voucherNo };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -1956,14 +2828,17 @@ function deleteSale(id) {
       jsonData.sales = jsonData.sales.filter(s => s.id !== existing.id);
       jsonData.sale_items = jsonData.sale_items.filter(it => it.saleId !== existing.id);
       saveJsonData();
+      queueAdminSync('ledger', existing.id, 'delete');
     }
     return { success: true };
   }
 
   dbInstance.exec('BEGIN TRANSACTION;');
+  let deletedSaleId = null;
   try {
     const s = dbInstance.prepare('SELECT id, partyId, balanceDue, billStatus FROM sales WHERE id = ? OR voucherNo = ?').get(id, id);
     if (s) {
+      deletedSaleId = s.id;
       const wasEstimated = (s.billStatus === 'Estimated');
       if (!wasEstimated) {
         if (s.balanceDue !== 0 && s.partyId) {
@@ -1981,6 +2856,7 @@ function deleteSale(id) {
     }
     dbInstance.exec('COMMIT;');
     checkpoint();
+    if (deletedSaleId) queueAdminSync('ledger', deletedSaleId, 'delete');
     return { success: true };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -2163,6 +3039,7 @@ function saveSaleReturn(returnData, items = []) {
     }
 
     saveJsonData();
+    queueAdminSync('ledger', id, 'upsert', now);
     return { success: true, id, returnNo };
   }
 
@@ -2255,6 +3132,7 @@ function saveSaleReturn(returnData, items = []) {
 
     dbInstance.exec('COMMIT;');
     checkpoint();
+    queueAdminSync('ledger', id, 'upsert', now);
     return { success: true, id, returnNo };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -2279,6 +3157,7 @@ function deleteSaleReturn(id) {
       jsonData.sales_returns = jsonData.sales_returns.filter(r => r.id !== existing.id);
       jsonData.sale_return_items = jsonData.sale_return_items.filter(it => it.returnId !== existing.id);
       saveJsonData();
+      queueAdminSync('ledger', existing.id, 'delete');
     }
     return { success: true };
   }
@@ -2287,9 +3166,11 @@ function deleteSaleReturn(id) {
   let creditAmount = 0;
 
   dbInstance.exec('BEGIN TRANSACTION;');
+  let deletedReturnId = null;
   try {
     const r = dbInstance.prepare('SELECT id, partyId, refundMode, totalAmount FROM sales_returns WHERE id = ? OR returnNo = ?').get(id, id);
     if (r) {
+      deletedReturnId = r.id;
       if (r.refundMode === 'Credit' && r.partyId && Number(r.totalAmount) > 0) {
         creditPartyId = r.partyId;
         creditAmount = Number(r.totalAmount);
@@ -2309,6 +3190,7 @@ function deleteSaleReturn(id) {
     }
     dbInstance.exec('COMMIT;');
     checkpoint();
+    if (deletedReturnId) queueAdminSync('ledger', deletedReturnId, 'delete');
     return { success: true };
   } catch (err) {
     dbInstance.exec('ROLLBACK;');
@@ -3180,6 +4062,9 @@ function checkDuplicate(params = {}) {
 module.exports = {
   initDatabase,
   closeDatabase,
+  getDbInstance: () => dbInstance,
+  isJsonFallbackMode: () => isJsonFallback,
+  getJsonData: () => jsonData,
   checkpoint,
   getAllData,
   getReportsMasterData,
@@ -3210,6 +4095,7 @@ module.exports = {
   saveProduct,
   deleteProduct,
   updateProductPrices,
+  getProductsWithPriceUpdates,
 
   // Purchases
   getAllPurchases,

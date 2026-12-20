@@ -181,7 +181,20 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   changeAppPin: (currentPin, newPin) => ipcRenderer.invoke('change-app-pin', { currentPin, newPin }),
   getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
   exportAllDataJson: () => ipcRenderer.invoke('export-all-data-json'),
-  clearAllLedgers: (pin) => ipcRenderer.invoke('clear-all-ledgers', pin)
+  clearAllLedgers: (pin) => ipcRenderer.invoke('clear-all-ledgers', pin),
+  getSupabaseSettings: () => ipcRenderer.invoke('supabase-settings:get'),
+  saveSupabaseSettings: (settings) => ipcRenderer.invoke('supabase-settings:save', settings),
+  clearSupabaseSettings: () => ipcRenderer.invoke('supabase-settings:clear'),
+  resetSupabaseSettings: () => ipcRenderer.invoke('supabase-settings:reset-to-default'),
+  getDesktopAdminCredentials: () => ipcRenderer.invoke('desktop-admin-credentials:get'),
+  saveDesktopAdminCredentials: (credentials) => ipcRenderer.invoke('desktop-admin-credentials:save', credentials)
+});
+
+contextBridge.exposeInMainWorld('syncAPI', {
+  getStatus: () => ipcRenderer.invoke('cloud-sync:get-status'),
+  syncAll: () => ipcRenderer.invoke('cloud-sync:full-resync'),
+  triggerSync: () => ipcRenderer.invoke('cloud-sync:trigger-sync'),
+  testConnection: () => ipcRenderer.invoke('cloud-sync:test-connection')
 });
 
 // Expose Reports API

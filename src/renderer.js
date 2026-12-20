@@ -403,6 +403,41 @@ async function init() {
 
   // Initial tab setup: Default to General Info per user requirement
   switchTab('general-info');
+
+  initSyncStatusUI();
+}
+
+function initSyncStatusUI() {
+  const indicator = document.getElementById('syncStatusIndicator');
+  const label = document.getElementById('syncStatusLabel');
+  const container = document.getElementById('syncStatus');
+  if (!indicator || !label || !container) return;
+
+  const render = (status) => {
+    const state = status?.state || 'Offline';
+    const pendingCount = Number(status?.pending_count || 0);
+    const text = state === 'Pending' && pendingCount > 0
+      ? `Pending (${pendingCount})`
+      : state;
+
+    indicator.className = `status-indicator sync-${state.toLowerCase()}`;
+    label.textContent = text;
+    container.title = status?.last_sync_time
+      ? `Last sync: ${new Date(status.last_sync_time).toLocaleString()}`
+      : 'No successful sync yet';
+  };
+
+  const refresh = async () => {
+    try {
+      if (!window.syncAPI?.getStatus) return;
+      render(await window.syncAPI.getStatus());
+    } catch (_) {
+      render({ state: 'Offline' });
+    }
+  };
+
+  void refresh();
+  setInterval(() => void refresh(), 15 * 1000);
 }
 
 // ============================================

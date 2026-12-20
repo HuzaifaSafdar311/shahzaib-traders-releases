@@ -263,20 +263,40 @@ const inv = {
 // ========================================================
 function showAlert(message, title = 'Notice') {
   if (!inv.modalAlert) {
-    alert(message);
+    if (window.appAlert) window.appAlert(message, title);
     return;
   }
+  inv._prevFocusedBeforeAlert = document.activeElement;
   if (inv.alertTitle) inv.alertTitle.textContent = title;
   if (inv.alertMessage) inv.alertMessage.textContent = message;
   inv.modalAlert.classList.remove('hidden');
+  setTimeout(() => {
+    if (inv.btnOkAlert) inv.btnOkAlert.focus();
+  }, 10);
 }
 
 function closeAlert() {
   if (inv.modalAlert) inv.modalAlert.classList.add('hidden');
+  try {
+    window.focus();
+    const prev = inv._prevFocusedBeforeAlert;
+    if (prev && prev !== document.body && document.contains(prev) && typeof prev.focus === 'function') {
+      prev.focus();
+    }
+  } catch (_) {}
+  inv._prevFocusedBeforeAlert = null;
 }
 
 if (inv.btnCloseAlertModal) inv.btnCloseAlertModal.addEventListener('click', closeAlert);
 if (inv.btnOkAlert) inv.btnOkAlert.addEventListener('click', closeAlert);
+document.addEventListener('keydown', (e) => {
+  if (!inv.modalAlert || inv.modalAlert.classList.contains('hidden')) return;
+  if (e.key === 'Escape' || e.key === 'Enter') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeAlert();
+  }
+}, true);
 
 // ========================================================
 // SUB-TAB NAVIGATION ROUTING (7 EXACT TABS)
@@ -2195,8 +2215,9 @@ window.renderPurchaseLineItems = renderPurchaseLineItems;
 
 // Keyboard navigation (PageUp / PageDown) for purchase table
 document.addEventListener('keydown', (e) => {
+  const invView = document.getElementById('inventoryView');
   const viewPur = document.getElementById('viewPurchase');
-  if (!viewPur || viewPur.classList.contains('hidden')) return;
+  if (!invView || !invView.classList.contains('active') || !viewPur || !viewPur.classList.contains('active')) return;
   const totalPages = Math.max(1, Math.ceil(currentPurchaseItems.length / purSlipPageSize));
   if (totalPages <= 1) return;
   if (e.key === 'PageDown') {
@@ -2580,8 +2601,10 @@ async function savePurchaseVoucher() {
               onConfirm: () => resolve(true),
               onCancel: () => resolve(false)
             });
+          } else if (window.appConfirm) {
+            window.appConfirm(confirmMsg, 'Duplicate Entry Warning').then(resolve);
           } else {
-            resolve(confirm(confirmMsg));
+            resolve(true);
           }
         });
 
@@ -3870,8 +3893,10 @@ async function saveProductRecord() {
                 onConfirm: () => resolve(true),
                 onCancel: () => resolve(false)
               });
+            } else if (window.appConfirm) {
+              window.appConfirm(`A product with title '${first.title}' already exists (Code: ${first.code}). Do you still want to save another product with the identical title?`, 'Duplicate Title Warning').then(resolve);
             } else {
-              resolve(confirm(`A product with title '${first.title}' already exists (Code: ${first.code}). Do you still want to save another product with the identical title?`));
+              resolve(true);
             }
           });
           if (!proceed) {

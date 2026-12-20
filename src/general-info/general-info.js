@@ -410,7 +410,7 @@
   async function confirmDeleteProvince(id) {
     const prov = state.provinces.find(p => p.id === id);
     const name = prov ? prov.name : 'this province';
-    if (!confirm(`Are you sure you want to delete province "${name}"? Linked areas will have their province unassigned.`)) {
+    if (!(await window.appConfirm(`Are you sure you want to delete province "${name}"? Linked areas will have their province unassigned.`, 'Delete Province'))) {
       return;
     }
     try {
@@ -666,7 +666,7 @@
   async function confirmDeleteArea(id) {
     const area = state.areas.find(a => a.id === id);
     const name = area ? area.name : 'this area';
-    if (!confirm(`Are you sure you want to delete area "${name}"?`)) return;
+    if (!(await window.appConfirm(`Are you sure you want to delete area "${name}"?`, 'Delete Area'))) return;
 
     try {
       await api.deleteArea(id);
@@ -874,7 +874,7 @@
   async function confirmDeletePartyType(id) {
     const pt = state.partyTypes.find(p => p.id === id);
     const name = pt ? pt.name : 'this party type';
-    if (!confirm(`Are you sure you want to delete party type "${name}"?`)) return;
+    if (!(await window.appConfirm(`Are you sure you want to delete party type "${name}"?`, 'Delete Party Type'))) return;
 
     try {
       await api.deletePartyType(id);
@@ -1231,7 +1231,7 @@
       const msg = isSameName
         ? `A party named "${existingParty.name}" already exists (${existingParty.partyTypeName || 'Party'}). Do you still want to save another party with this name?`
         : `A party with phone "${cleanPhone}" already exists (${existingParty.name}). Do you still want to proceed?`;
-      if (!confirm(msg)) return;
+      if (!(await window.appConfirm(msg, 'Duplicate Party Warning'))) return;
     }
 
     try {
@@ -1255,7 +1255,7 @@
   async function confirmDeleteParty(id) {
     const p = state.parties.find(x => x.id === id);
     const name = p ? p.name : 'this party';
-    if (!confirm(`Are you sure you want to delete party "${name}"?`)) return;
+    if (!(await window.appConfirm(`Are you sure you want to delete party "${name}"?`, 'Delete Party'))) return;
 
     try {
       await api.deleteParty(id);

@@ -8,6 +8,16 @@ let saveJsonFn = null;
 let checkpointFn = null;
 let generalInfoRef = null;
 
+function queueVoucherSync(voucherType, id, updatedAt = new Date().toISOString()) {
+  try {
+    if (global.cloudSync && global.cloudSync.addToOutbox) {
+      global.cloudSync.addToOutbox(`@${voucherType.toLowerCase()}:${id}`, 'upsert', updatedAt);
+    }
+  } catch (error) {
+    console.warn('[CloudSync] Failed to queue voucher record:', error.message);
+  }
+}
+
 function initAccountsDb(dbInstance, isFallback, jsonData, saveJsonCallback, checkpointCallback, giDb) {
   db = dbInstance;
   isJson = isFallback;
@@ -49,9 +59,22 @@ function initAccountsDb(dbInstance, isFallback, jsonData, saveJsonCallback, chec
         accountTitle TEXT DEFAULT 'Main Cash Account',
         chequeOrRefNo TEXT DEFAULT '',
         remarks TEXT DEFAULT '',
-        createdAt TEXT NOT NULL
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL DEFAULT '',
+        deleted INTEGER NOT NULL DEFAULT 0,
+        updated_by TEXT NOT NULL DEFAULT ''
       );
     `);
+    const columns = db.prepare('PRAGMA table_info(accounts_vouchers)').all();
+    for (const [name, definition] of [
+      ['updatedAt', "TEXT NOT NULL DEFAULT ''"],
+      ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
+      ['updated_by', "TEXT NOT NULL DEFAULT ''"],
+    ]) {
+      if (!columns.some(column => column.name.toLowerCase() === name.toLowerCase())) {
+        db.exec(`ALTER TABLE accounts_vouchers ADD COLUMN ${name} ${definition}`);
+      }
+    }
   } catch (err) {
     console.error('Error creating accounts_vouchers table:', err);
   }
@@ -104,7 +127,7 @@ function getAllVouchers(filter = {}) {
   const search = (filter.search || '').trim().toLowerCase();
 
   if (isJson) {
-    let list = jsonStore.accounts_vouchers || [];
+    let list = (jsonStore.accounts_vouchers || []).filter(v => !v.deleted);
     if (typeFilter) list = list.filter(v => v.voucherType === typeFilter);
     if (search) {
       list = list.filter(v =>
@@ -122,7 +145,7 @@ function getAllVouchers(filter = {}) {
   try {
     let query = 'SELECT * FROM accounts_vouchers';
     const params = [];
-    const conditions = [];
+    const conditions = ['COALESCE(deleted, 0) = 0'];
 
     if (typeFilter) {
       conditions.push('voucherType = ?');
@@ -134,9 +157,7 @@ function getAllVouchers(filter = {}) {
       params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
-    if (conditions.length > 0) {
-      query += ' WHERE ' + conditions.join(' AND ');
-    }
+    query += ' WHERE ' + conditions.join(' AND ');
 
     query += ' ORDER BY entryDate DESC, createdAt DESC';
 
@@ -154,7 +175,7 @@ function getVoucherById(id) {
   }
   if (!db) return null;
   try {
-    return db.prepare('SELECT * FROM accounts_vouchers WHERE id = ? OR voucherNo = ?').get(id, id) || null;
+    return db.prepare('SELECT * FROM accounts_vouchers WHERE (id = ? OR voucherNo = ?) AND COALESCE(deleted, 0) = 0').get(id, id) || null;
   } catch (err) {
     console.error('Error getting voucher by id:', err);
     return null;
@@ -263,7 +284,9 @@ function saveVoucher(voucherData) {
         paymentMode,
         accountTitle,
         chequeOrRefNo,
-        remarks
+        remarks,
+        updatedAt: now,
+        deleted: false
       };
     } else {
       const record = {
@@ -287,7 +310,10 @@ function saveVoucher(voucherData) {
         accountTitle,
         chequeOrRefNo,
         remarks,
-        createdAt: now
+        createdAt: now,
+        updatedAt: now,
+        deleted: false,
+        updated_by: ''
       };
       jsonStore.accounts_vouchers.unshift(record);
     }
@@ -308,6 +334,7 @@ function saveVoucher(voucherData) {
       }
     }
 
+    queueVoucherSync(voucherType, id, now);
     return { success: true, id, voucherNo, voucherType };
   }
 
@@ -329,25 +356,26 @@ function saveVoucher(voucherData) {
           voucherType = ?, manualNo = ?, entryDate = ?, partyId = ?, partyTitle = ?,
           partyType = ?, phone = ?, areaName = ?, city = ?, previousBalance = ?,
           amount = ?, discount = ?, netAmount = ?, newBalance = ?, paymentMode = ?,
-          accountTitle = ?, chequeOrRefNo = ?, remarks = ?
+          accountTitle = ?, chequeOrRefNo = ?, remarks = ?, updatedAt = ?, deleted = 0
         WHERE id = ?
       `).run(
         voucherType, manualNo, entryDate, partyId, partyTitle,
         partyType, phone, areaName, city, prevBalance,
         amount, discount, netAmount, newBalance, paymentMode,
-        accountTitle, chequeOrRefNo, remarks, existing.id
+        accountTitle, chequeOrRefNo, remarks, now, existing.id
       );
     } else {
       db.prepare(`
         INSERT INTO accounts_vouchers (
           id, voucherType, voucherNo, manualNo, entryDate, partyId, partyTitle,
           partyType, phone, areaName, city, previousBalance, amount, discount,
-          netAmount, newBalance, paymentMode, accountTitle, chequeOrRefNo, remarks, createdAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          netAmount, newBalance, paymentMode, accountTitle, chequeOrRefNo, remarks, createdAt,
+          updatedAt, deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id, voucherType, voucherNo, manualNo, entryDate, partyId, partyTitle,
         partyType, phone, areaName, city, prevBalance, amount, discount,
-        netAmount, newBalance, paymentMode, accountTitle, chequeOrRefNo, remarks, now
+        netAmount, newBalance, paymentMode, accountTitle, chequeOrRefNo, remarks, now, now, 0
       );
     }
 
@@ -368,6 +396,7 @@ function saveVoucher(voucherData) {
     db.exec('COMMIT;');
     if (checkpointFn) checkpointFn();
 
+    queueVoucherSync(voucherType, id, now);
     return { success: true, id, voucherNo, voucherType };
   } catch (err) {
     db.exec('ROLLBACK;');
@@ -380,8 +409,9 @@ function saveVoucher(voucherData) {
 function deleteVoucher(id) {
   if (isJson) {
     const v = (jsonStore.accounts_vouchers || []).find(x => x.id === id || x.voucherNo === id);
-    if (v) {
-      jsonStore.accounts_vouchers = jsonStore.accounts_vouchers.filter(x => x.id !== v.id);
+    if (v && !v.deleted) {
+      v.deleted = true;
+      v.updatedAt = new Date().toISOString();
       if (saveJsonFn) saveJsonFn();
 
       // Revert party balance
@@ -390,6 +420,7 @@ function deleteVoucher(id) {
         const delta = getVoucherBalanceDelta(isSupp, v.voucherType, v.netAmount);
         generalInfoRef.updatePartyBalance(v.partyId, -delta);
       }
+      queueVoucherSync(v.voucherType, v.id, v.updatedAt);
     }
     return { success: true };
   }
@@ -398,9 +429,9 @@ function deleteVoucher(id) {
 
   db.exec('BEGIN TRANSACTION;');
   try {
-    const v = db.prepare('SELECT id, voucherType, partyType, partyId, netAmount FROM accounts_vouchers WHERE id = ? OR voucherNo = ?').get(id, id);
+    const v = db.prepare('SELECT id, voucherType, partyType, partyId, netAmount FROM accounts_vouchers WHERE (id = ? OR voucherNo = ?) AND COALESCE(deleted, 0) = 0').get(id, id);
     if (v) {
-      db.prepare('DELETE FROM accounts_vouchers WHERE id = ?').run(v.id);
+      db.prepare('UPDATE accounts_vouchers SET deleted = 1, updatedAt = ? WHERE id = ?').run(new Date().toISOString(), v.id);
 
       if (v.partyId && generalInfoRef && generalInfoRef.updatePartyBalance) {
         const isSupp = isSupplierParty(v.partyId, v.partyType);
@@ -410,6 +441,7 @@ function deleteVoucher(id) {
 
       db.exec('COMMIT;');
       if (checkpointFn) checkpointFn();
+      queueVoucherSync(v.voucherType, v.id, new Date().toISOString());
     } else {
       db.exec('COMMIT;');
     }
@@ -436,15 +468,16 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
   // 1. Gather Sales for this party (excluding estimates)
   let sales = [];
   if (isJson) {
-    sales = (jsonStore.sales || []).filter(s => s.partyId === partyId && s.billStatus !== 'Estimated');
+    sales = (jsonStore.sales || []).filter(s => s.partyId === partyId && s.billStatus !== 'Estimated' && !s.deleted);
   } else if (db) {
     try {
-      sales = db.prepare("SELECT * FROM sales WHERE partyId = ? AND (billStatus IS NULL OR billStatus != 'Estimated')").all(partyId);
+      sales = db.prepare("SELECT * FROM sales WHERE partyId = ? AND (billStatus IS NULL OR billStatus != 'Estimated') AND COALESCE(deleted, 0) = 0").all(partyId);
     } catch (_e) { sales = []; }
   }
 
   for (const s of sales) {
     entries.push({
+      id: s.id,
       date: s.entryDate || s.createdAt.slice(0, 10),
       voucherNo: s.voucherNo,
       type: 'Sale Bill',
@@ -458,10 +491,10 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
   // 2. Gather Sales Returns for this party
   let returns = [];
   if (isJson) {
-    returns = (jsonStore.sales_returns || []).filter(r => r.partyId === partyId);
+    returns = (jsonStore.sales_returns || []).filter(r => r.partyId === partyId && !r.deleted);
   } else if (db) {
     try {
-      returns = db.prepare('SELECT * FROM sales_returns WHERE partyId = ?').all(partyId);
+      returns = db.prepare('SELECT * FROM sales_returns WHERE partyId = ? AND COALESCE(deleted, 0) = 0').all(partyId);
     } catch (_e) { returns = []; }
   }
 
@@ -469,6 +502,7 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
     const isCredit = (r.refundMode || 'Credit') === 'Credit';
     const amount = Number(r.totalAmount ?? r.netRefund ?? r.grandTotal ?? 0);
     entries.push({
+      id: r.id,
       date: r.entryDate || (r.createdAt ? r.createdAt.slice(0, 10) : ''),
       voucherNo: r.returnNo,
       type: 'Sale Return',
@@ -482,10 +516,10 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
   // 3. Gather Purchases for this party
   let purchases = [];
   if (isJson) {
-    purchases = (jsonStore.purchases || []).filter(p => p.partyId === partyId);
+    purchases = (jsonStore.purchases || []).filter(p => p.partyId === partyId && !p.deleted);
   } else if (db) {
     try {
-      purchases = db.prepare('SELECT * FROM purchases WHERE partyId = ?').all(partyId);
+      purchases = db.prepare('SELECT * FROM purchases WHERE partyId = ? AND COALESCE(deleted, 0) = 0').all(partyId);
     } catch (_e) { purchases = []; }
   }
 
@@ -493,6 +527,7 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
     const isCash = String(p.paymentType || 'Credit').toLowerCase() === 'cash';
     const amount = Number(p.grandTotal) || 0;
     entries.push({
+      id: p.id,
       date: p.entryDate || (p.createdAt ? p.createdAt.slice(0, 10) : ''),
       voucherNo: p.voucherNo,
       type: isCash ? 'Purchase Bill (Cash)' : 'Purchase Bill',
@@ -506,16 +541,17 @@ function getPartyLedger(partyId, fromDate = '', toDate = '') {
   // 4. Gather Accounts Vouchers (CRV & CPV)
   let vouchers = [];
   if (isJson) {
-    vouchers = (jsonStore.accounts_vouchers || []).filter(v => v.partyId === partyId);
+    vouchers = (jsonStore.accounts_vouchers || []).filter(v => v.partyId === partyId && !v.deleted);
   } else if (db) {
     try {
-      vouchers = db.prepare('SELECT * FROM accounts_vouchers WHERE partyId = ?').all(partyId);
+      vouchers = db.prepare('SELECT * FROM accounts_vouchers WHERE partyId = ? AND COALESCE(deleted, 0) = 0').all(partyId);
     } catch (_e) { vouchers = []; }
   }
 
   for (const v of vouchers) {
     const isCRV = (v.voucherType === 'CRV');
     entries.push({
+      id: v.id,
       date: v.entryDate || (v.createdAt ? v.createdAt.slice(0, 10) : ''),
       voucherNo: v.voucherNo,
       type: isCRV ? 'Cash Receipt (CRV)' : 'Cash Payment (CPV)',

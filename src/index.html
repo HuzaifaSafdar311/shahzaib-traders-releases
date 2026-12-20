@@ -105,9 +105,9 @@
 
             <div class="sidebar-footer"
                 style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 6px;">
-                    <span class="status-indicator"></span>
-                    <span class="status-label">Active</span>
+                <div id="syncStatus" class="sync-status" title="Cloud sync status">
+                    <span id="syncStatusIndicator" class="status-indicator sync-pending"></span>
+                    <span id="syncStatusLabel" class="status-label">Pending</span>
                 </div>
                 <span id="sidebarAppVersion" class="app-version-tag"
                     style="font-size: 0.72rem; color: #94a3b8; font-weight: 600;">v1.0.1</span>
@@ -2616,6 +2616,13 @@
                             </svg>
                             Security & PIN
                         </button>
+                        <button type="button" class="settings-tab-btn" data-tab="supabase">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                                <path d="M12 2v20M5 7h14M5 17h14"></path>
+                                <circle cx="12" cy="12" r="10"></circle>
+                            </svg>
+                            Supabase
+                        </button>
                         <button type="button" class="settings-tab-btn" data-tab="database">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
                                 <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
@@ -2645,6 +2652,53 @@
 
                 <!-- Main Scrollable Content -->
                 <div class="settings-content-scroll">
+                    <!-- SUPABASE CONNECTION SETTINGS -->
+                    <div id="setPanel-supabase" class="settings-tab-panel">
+                        <div class="settings-card sync-all-card">
+                            <div class="settings-card-header">
+                                <div>
+                                    <h3 class="settings-card-title">Supabase connection</h3>
+                                    <p class="settings-card-subtitle">Configure the project URL and publishable key used to sync products.</p>
+                                </div>
+                            </div>
+                            <div class="settings-card-body">
+                                <div class="settings-form-row">
+                                    <label class="settings-label" for="supabaseUrl">Supabase URL</label>
+                                    <input type="url" id="supabaseUrl" class="settings-input"
+                                        placeholder="https://your-project.supabase.co" autocomplete="off">
+                                </div>
+                                <div class="settings-form-row">
+                                    <label class="settings-label" for="supabaseAnonKey">Publishable (anon) key</label>
+                                    <div class="supabase-key-input">
+                                        <input type="password" id="supabaseAnonKey" class="settings-input"
+                                            placeholder="sb_publishable_..." autocomplete="new-password">
+                                        <button type="button" id="btnToggleSupabaseKey" class="btn btn-secondary"
+                                            aria-label="Show key" aria-pressed="false">Show</button>
+                                    </div>
+                                </div>
+                                <div class="settings-form-row">
+                                    <label class="settings-label" for="desktopAdminEmail">Desktop admin email</label>
+                                    <input type="email" id="desktopAdminEmail" class="settings-input"
+                                        autocomplete="username" placeholder="admin@example.com">
+                                </div>
+                                <div class="settings-form-row">
+                                    <label class="settings-label" for="desktopAdminPassword">Desktop admin password</label>
+                                    <input type="password" id="desktopAdminPassword" class="settings-input"
+                                        autocomplete="new-password" placeholder="Enter the Supabase Auth password">
+                                    <small id="desktopAdminCredentialsStatus" class="settings-help-text"></small>
+                                </div>
+                                <div id="supabaseSettingsStatus" class="settings-help-text supabase-settings-status" aria-live="polite"></div>
+                                <div class="settings-footer-actions">
+                                    <button type="button" id="btnSaveSupabaseSettings" class="btn btn-primary">Save</button>
+                                    <button type="button" id="btnSaveDesktopAdminCredentials" class="btn btn-secondary">Save admin credentials</button>
+                                    <button type="button" id="btnTestSupabaseConnection" class="btn btn-secondary">Test connection</button>
+                                    <button type="button" id="btnResetSupabaseDefaults" class="btn btn-secondary">Reset to default</button>
+                                    <button type="button" id="btnClearSupabaseSettings" class="btn btn-secondary">Clear</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- SUB-TAB 1: THERMAL SLIP & PRINTER -->
                     <div id="setPanel-printer" class="settings-tab-panel active">
                         <div class="settings-grid-2col">
@@ -2976,6 +3030,31 @@
 
                     <!-- SUB-TAB 4: DATABASE & BACKUPS -->
                     <div id="setPanel-database" class="settings-tab-panel">
+                        <div class="settings-card sync-all-card">
+                            <div class="settings-card-header">
+                                <div>
+                                    <h3 class="settings-card-title">Supabase Sync</h3>
+                                    <p class="settings-card-subtitle">Sync products, accounts, ledger entries, and vouchers.</p>
+                                </div>
+                            </div>
+                            <div class="settings-card-body">
+                                <div id="syncAllStatus" class="settings-help-text" aria-live="polite">
+                                    Local changes are synced automatically in the background.
+                                </div>
+                                <div class="settings-footer-actions">
+                                    <button type="button" id="btnSyncNow" class="btn btn-secondary">
+                                        Sync now
+                                    </button>
+                                    <button type="button" id="btnSyncAllProducts" class="btn btn-primary">
+                                        Sync all data now
+                                    </button>
+                                    <button type="button" id="btnOpenSupabaseSettingsFromSync" class="btn btn-secondary" hidden>
+                                        Open Settings
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Metrics Bar -->
                         <div class="db-stats-grid">
                             <div class="db-stat-box">
@@ -4485,8 +4564,26 @@
                     </div>
                 </div>
 
-                <!-- Previous Bill / Balance Option (User's specific requirement) -->
+                <!-- Previous Bill / Balance & Invoice Note Options -->
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <div id="salePrintNoteControlBox"
+                        style="display: inline-flex; align-items: center; gap: 8px; background: #ffffff; border: 1.5px solid #cbd5e1; padding: 4px 10px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
+                        <label
+                            style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #1e293b; cursor: pointer; margin: 0;"
+                            title="Click to add or hide note on this invoice">
+                            <input type="checkbox" id="chkSaleIncludeNote"
+                                style="cursor: pointer; width: 15px; height: 15px; accent-color: #0284c7;">
+                            <span>Add Note</span>
+                        </label>
+                        <div id="salePrintNoteInputWrap"
+                            style="display: none; align-items: center; gap: 4px; margin-left: 4px; border-left: 1px solid #e2e8f0; padding-left: 8px;">
+                            <input type="text" id="inpSalePrintNote"
+                                class="form-control form-control-sm"
+                                placeholder="Type invoice note..."
+                                style="width: 190px; height: 28px; font-size: 12px;"
+                                title="Note shown on this invoice">
+                        </div>
+                    </div>
                     <div id="salePrevBillControlBox"
                         style="display: inline-flex; align-items: center; gap: 8px; background: #ffffff; border: 1.5px solid #cbd5e1; padding: 4px 10px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
                         <label

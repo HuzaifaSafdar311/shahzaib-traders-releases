@@ -1,12 +1,15 @@
 {
     "name": "inventory-management-system",
-    "version": "2.0.9",
+    "version": "2.1.9",
     "description": "Desktop Inventory Management System built with Electron",
     "main": "src/main.js",
     "scripts": {
+        "prestart": "node scripts/make-default-config.js",
         "start": "electron .",
         "test": "echo \"No tests specified\" && exit 0",
-        "dist": "electron-builder --win",
+        "predist": "node scripts/make-default-config.js",
+        "dist": "node scripts/prepare-release.js && electron-builder --win",
+        "prepack": "node scripts/make-default-config.js",
         "pack": "electron-builder --dir"
     },
     "build": {
@@ -33,6 +36,7 @@
         "nsis": {
             "oneClick": false,
             "allowToChangeInstallationDirectory": true,
+            "deleteAppDataOnUninstall": false,
             "createDesktopShortcut": true,
             "createStartMenuShortcut": true,
             "shortcutName": "Shahzaib Traders"
@@ -43,12 +47,12 @@
         ],
         "extraResources": [
             {
-                "from": "inventory.db",
+                "from": "release-assets/inventory.db",
                 "to": "inventory.db"
             },
             {
-                "from": ".env",
-                "to": ".env"
+                "from": "default-config.json",
+                "to": "default-config.json"
             }
         ]
     },
@@ -72,6 +76,7 @@
         "dotenv": "^18.0.7",
         "electron-log": "^5.4.4",
         "electron-updater": "^6.8.11",
+        "@supabase/supabase-js": "^2.120.0",
         "exceljs": "^4.4.0"
     }
 }

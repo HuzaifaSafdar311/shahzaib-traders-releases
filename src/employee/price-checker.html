@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Shahzaib Traders - Price Checker</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #334155;
+      --success: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    body { background-color: var(--bg); color: var(--text-main); padding: 12px; font-size: 16px; -webkit-tap-highlight-color: transparent; }
+
+    .app-header { text-align: center; padding: 16px 8px 12px 8px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+    .app-title { font-size: 20px; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px; text-transform: uppercase; }
+    .app-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .config-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px; display: flex; gap: 8px; align-items: center; }
+    .config-input { flex: 1; background: #0f172a; border: 1px solid var(--border); border-radius: 8px; color: #fff; padding: 10px 12px; font-size: 15px; outline: none; }
+    .config-input:focus { border-color: var(--accent); }
+    .btn { background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 700; font-size: 14px; cursor: pointer; }
+
+    .search-box { position: relative; margin-bottom: 14px; }
+<body>
+  <div class="app-header">
+    <div class="app-title">Shahzaib Traders</div>
+    <div class="app-subtitle">Employee Price & Stock Checker</div>
+  </div>
+
+  <div class="config-card">
+    <input type="text" id="serverUrl" class="config-input" value="http://192.168.1.117:3456" placeholder="Server URL e.g. http://192.168.1.X:3456">
+    <button class="btn" onclick="fetchProducts()">Connect</button>
+  </div>
+
+  <div class="search-box">
+    <svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+    <input type="text" id="searchInput" class="search-input" placeholder="Search by name, code or barcode..." oninput="filterProducts()" autocomplete="off">
+  </div>
+
+  <div id="contentArea">
+    <div class="loading">Connecting to shop server...</div>
+  </div>
+
+  <script>
+    let allProducts = [];
+
+    async function fetchProducts() {
+      const urlInput = document.getElementById('serverUrl').value.trim();
+      const content = document.getElementById('contentArea');
+      content.innerHTML = '<div class="loading">Loading latest prices...</div>';
+
+      try {
+        const res = await fetch(`${urlInput}/api/price-updates`);
+        const data = await res.json();
+        if (data.ok && Array.isArray(data.products)) {
+          allProducts = data.products;
+          renderProducts(allProducts);
+        } else {
+          content.innerHTML = '<div class="error-state">Failed to load products from server.</div>';
+        }
+      } catch (err) {
+        content.innerHTML = `<div class="error-state">Connection Error: Could not reach shop PC.<br><small>${err.message}</small></div>`;
+      }
+    }
+
+    function renderProducts(products) {
+      const content = document.getElementById('contentArea');
+      if (!products.length) {
+        content.innerHTML = '<div class="empty-state">No products found.</div>';
+        return;
+      }
+
+      content.innerHTML = '<div class="products-list">' + products.map(p => `
+        <div class="product-card">
+          <div class="product-top">
+            <span class="product-code">Code: ${p.code}</span>
+            <span class="product-category">${p.categoryName || 'General'}</span>
+          </div>
+          <div class="product-title">${p.titleEng}</div>
+          ${p.titleUrdu ? `<div class="product-urdu">${p.titleUrdu}</div>` : ''}
+
+          <div class="prices-grid">
+            <div class="price-item">
+              <div class="price-label">Retail</div>
+              <div class="price-val retail">Rs. ${Number(p.retailPrice).toLocaleString('en-PK', {minimumFractionDigits: 2})}</div>
+            </div>
+            <div class="price-item">
+              <div class="price-label">Wholesale</div>
+              <div class="price-val wholesale">Rs. ${Number(p.wholesalePrice).toLocaleString('en-PK', {minimumFractionDigits: 2})}</div>
+            </div>
+            <div class="price-item">
+              <div class="price-label">List Price</div>
+              <div class="price-val">Rs. ${Number(p.listPrice || p.retailPrice).toLocaleString('en-PK', {minimumFractionDigits: 2})}</div>
+            </div>
+          </div>
+
+          <div class="stock-badge">
+            <span class="status-dot"></span>
+            Stock Qty: <strong>${Number(p.stockQty).toLocaleString()} ${p.unitName || 'Pcs'}</strong>
+          </div>
+        </div>
+      `).join('') + '</div>';
+    }
+
+    function filterProducts() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      if (!q) {
+        renderProducts(allProducts);
+        return;
+      }
+      const filtered = allProducts.filter(p =>
+        String(p.titleEng || '').toLowerCase().includes(q) ||
+        String(p.titleUrdu || '').toLowerCase().includes(q) ||
+        String(p.code || '').toLowerCase().includes(q) ||
+        String(p.barcode || '').toLowerCase().includes(q) ||
+        String(p.categoryName || '').toLowerCase().includes(q)
+      );
+      renderProducts(filtered);
+    }
+
+    window.onload = () => { fetchProducts(); };
+  </script>
+</body>
+</html>
+
+    .search-input { width: 100%; background: var(--card-bg); border: 2px solid var(--border); border-radius: 12px; color: #fff; padding: 14px 16px 14px 44px; font-size: 17px; outline: none; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+    .search-input:focus { border-color: var(--accent); }
+    .search-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; stroke: var(--text-muted); fill: none; stroke-width: 2.5; }
+
+    .products-list { display: flex; flex-direction: column; gap: 12px; padding-bottom: 30px; }
+    .product-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 14px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+    .product-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px; }
+    .product-code { background: #0369a1; color: #e0f2fe; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 4px; font-family: monospace; }
+    .product-category { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+    .product-title { font-size: 17px; font-weight: 700; color: #fff; line-height: 1.3; margin-bottom: 4px; }
+    .product-urdu { font-size: 14px; color: #38bdf8; margin-bottom: 10px; }
+    .prices-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; background: #0f172a; padding: 10px; border-radius: 8px; margin-top: 8px; border: 1px solid #1e293b; }
+    .price-item { text-align: center; }
+    .price-label { font-size: 10px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 2px; }
+    .price-val { font-size: 15px; font-weight: 800; color: #34d399; font-family: monospace; }
+    .price-val.retail { color: #f472b6; }
+    .price-val.wholesale { color: #60a5fa; }
+    .stock-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: #cbd5e1; margin-top: 8px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+    .loading, .error-state, .empty-state { text-align: center; padding: 40px 20px; color: var(--text-muted); font-size: 15px; }
+  </style>
+</head>

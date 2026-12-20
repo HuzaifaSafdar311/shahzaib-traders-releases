@@ -191,6 +191,33 @@
   padding: 20px;
 }
 
+.sync-all-card {
+  max-width: 760px;
+}
+
+.supabase-key-input {
+  display: flex;
+  gap: 8px;
+}
+
+.supabase-key-input .settings-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.supabase-settings-status {
+  margin-bottom: 12px;
+}
+
+.supabase-settings-status.is-success {
+  color: #047857;
+}
+
+.supabase-settings-status.is-error {
+  color: #b91c1c;
+}
+
+
 /* Form Styling within Settings */
 .settings-form-row {
   margin-bottom: 16px;

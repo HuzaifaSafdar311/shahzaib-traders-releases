@@ -1,0 +1,23 @@
+name: staff_app_flutter
+description: Read-only inventory viewer for Shahzaib Traders.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  connectivity_plus: ^7.0.0
+  shared_preferences: ^2.5.3
+  supabase_flutter: ^2.10.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
