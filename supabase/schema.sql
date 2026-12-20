@@ -49,7 +49,7 @@ security definer
 set search_path = public
 as $$
   select coalesce(
-    (auth.jwt() -> 'app_metadata' ->> 'role') = 'sync',
+  (auth.jwt() -> 'app_metadata' ->> 'role') in ('admin', 'staff', 'sync'),
     false
   );
 $$;

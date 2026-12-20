@@ -194,7 +194,12 @@ contextBridge.exposeInMainWorld('syncAPI', {
   getStatus: () => ipcRenderer.invoke('cloud-sync:get-status'),
   syncAll: () => ipcRenderer.invoke('cloud-sync:full-resync'),
   triggerSync: () => ipcRenderer.invoke('cloud-sync:trigger-sync'),
-  testConnection: () => ipcRenderer.invoke('cloud-sync:test-connection')
+  testConnection: () => ipcRenderer.invoke('cloud-sync:test-connection'),
+  onRemoteChange: (callback) => {
+    const listener = (_event, details) => callback(details);
+    ipcRenderer.on('cloud-sync:remote-change', listener);
+    return () => ipcRenderer.removeListener('cloud-sync:remote-change', listener);
+  }
 });
 
 // Expose Reports API

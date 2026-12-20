@@ -1,4 +1,4 @@
-const { net } = require('electron');
+const { BrowserWindow, net } = require('electron');
 const {
   createSupabaseClient,
   getDesktopAdminCredentials,
@@ -14,6 +14,14 @@ function timestampIsNewer(candidate, current) {
     return candidateTime > currentTime;
   }
   return String(candidate || '') > String(current || '');
+}
+
+function camelizeColumn(name) {
+  return String(name).replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase());
+}
+
+function quoteIdentifier(identifier) {
+  return `"${String(identifier).replace(/"/g, '""')}"`;
 }
 
 class CloudSync {
@@ -39,6 +47,9 @@ class CloudSync {
     this.connectivityInterval = null;
     this.initialSyncTimer = null;
     this.changeSyncTimer = null;
+    this.realtimeChannel = null;
+    this.realtimeRefreshTimer = null;
+    this.pendingRealtimeRows = new Map();
     this.isSyncing = false;
     this.isFullResyncing = false;
     this.fullSyncCompleted = false;
@@ -117,6 +128,117 @@ class CloudSync {
     return this.db.isJsonFallbackMode
       ? this.db.isJsonFallbackMode()
       : Boolean(this.db.isJsonFallback);
+  }
+
+  notifyRemoteChange(tables) {
+    const changedTables = [...new Set(tables)];
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send('cloud-sync:remote-change', {
+          tables: changedTables,
+          receivedAt: new Date().toISOString(),
+        });
+      }
+    }
+  }
+
+  startRealtimeSubscriptions() {
+    if (!this.supabase || this.realtimeChannel) return;
+    const tables = [
+      'accounts',
+      'ledger_entries',
+      'cpv',
+      'crv',
+      'sales',
+      'purchases',
+      'sales_returns',
+      'products',
+    ];
+    let channel = this.supabase.channel('desktop-shared-data');
+    for (const table of tables) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => this.queueRealtimeChange(table, payload),
+      );
+    }
+    this.realtimeChannel = channel;
+    channel.subscribe((status, error) => {
+      if (error) {
+        console.error('[CloudSync] Realtime subscription error:', error.message || error);
+      }
+      if (status === 'SUBSCRIBED') {
+        console.info('[CloudSync] Realtime subscriptions are active.');
+      }
+    });
+  }
+
+  stopRealtimeSubscriptions() {
+    if (this.realtimeRefreshTimer) clearTimeout(this.realtimeRefreshTimer);
+    this.realtimeRefreshTimer = null;
+    this.pendingRealtimeRows.clear();
+    const channel = this.realtimeChannel;
+    this.realtimeChannel = null;
+    if (channel && this.supabase) {
+      void this.supabase.removeChannel(channel).catch((error) => {
+        console.error('[CloudSync] Failed to remove Realtime channel:', error.message);
+      });
+    }
+  }
+
+  queueRealtimeChange(table, payload) {
+    const row = payload?.new && Object.keys(payload.new).length
+      ? payload.new
+      : payload?.old;
+    const id = row?.id ? String(row.id) : `${table}:refresh`;
+    if (!this.pendingRealtimeRows.has(table)) {
+      this.pendingRealtimeRows.set(table, new Map());
+    }
+    this.pendingRealtimeRows.get(table).set(id, row || null);
+    if (this.realtimeRefreshTimer) clearTimeout(this.realtimeRefreshTimer);
+    this.realtimeRefreshTimer = setTimeout(() => {
+      this.realtimeRefreshTimer = null;
+      void this.applyRealtimeChanges();
+    }, 250);
+  }
+
+  async applyRealtimeChanges() {
+    const changes = this.pendingRealtimeRows;
+    this.pendingRealtimeRows = new Map();
+    const changedTables = [];
+    for (const [table, rows] of changes) {
+      try {
+        if (table === 'products') {
+          await this.pullProductsFromSupabase();
+        } else {
+          for (const row of rows.values()) {
+            if (!row?.id) {
+              if (table === 'sales' || table === 'purchases' || table === 'sales_returns') {
+                await this.pullTransactionTable(table);
+              } else {
+                await this.pullAdminTable(table);
+              }
+              continue;
+            }
+            if (table === 'accounts' || table === 'ledger_entries' || table === 'cpv' || table === 'crv') {
+              await this.applyRemoteAdminRow(table, row);
+              if (row.updated_at) {
+                const cursor = this.getPullCursor(table);
+                if (timestampIsNewer(row.updated_at, cursor)) {
+                  this.setPullCursor(table, row.updated_at);
+                }
+              }
+            } else {
+              await this.applyRemoteTransactionRow(table, row);
+            }
+          }
+        }
+        changedTables.push(table);
+      } catch (error) {
+        console.error(`[CloudSync] Failed to apply Realtime ${table} change:`, error.message);
+      }
+    }
+    if (changedTables.length) this.notifyRemoteChange(changedTables);
   }
 
   addToOutbox(productId, operation, updatedAt = new Date().toISOString()) {
@@ -259,6 +381,7 @@ class CloudSync {
       const { error } = await this.supabase.auth.signInWithPassword(credentials);
       if (error) throw error;
       this.supabaseAuthenticated = true;
+      this.startRealtimeSubscriptions();
       return true;
     } catch (error) {
       this.lastSupabaseInitError = error;
@@ -270,6 +393,7 @@ class CloudSync {
   }
 
   refreshSupabaseConfig() {
+    this.stopRealtimeSubscriptions();
     this.supabaseConfigStatus = getSupabaseConfigStatus(
       this.envPath,
       this.settingsPath,
@@ -516,17 +640,32 @@ class CloudSync {
   }
 
   async syncAdminRecord(item, resource, recordId) {
-    const table = resource === 'accounts' ? 'accounts' : resource === 'ledger'
-      ? 'ledger_entries'
-      : resource;
+    if (resource === 'ledger') {
+      if (await this.syncSharedTransaction(item, recordId)) return;
+      const voucher = this.getDbInstance().prepare(
+        'SELECT id FROM accounts_vouchers WHERE id = ?',
+      ).get(recordId);
+      if (voucher) return;
+      const entry = this.getAdminLocalPayload('ledger', recordId, item.updated_at);
+      if (!entry) return;
+      const { error } = await this.supabase.rpc(
+        'upsert_shared_ledger_entry',
+        { p_entry: entry },
+      );
+      if (error) throw error;
+      return;
+    }
+
+    const table = resource === 'accounts' ? 'accounts' : resource;
+    const { data: existing, error: selectError } = await this.supabase
+      .from(table)
+      .select('*')
+      .eq('id', recordId)
+      .maybeSingle();
+    if (selectError) throw selectError;
+
     let payload = this.getAdminLocalPayload(resource, recordId, item.updated_at);
     if (item.op === 'delete' || !payload) {
-      const { data: existing, error: selectError } = await this.supabase
-        .from(table)
-        .select('*')
-        .eq('id', recordId)
-        .maybeSingle();
-      if (selectError) throw selectError;
       if (!existing) return;
       payload = {
         ...existing,
@@ -535,37 +674,127 @@ class CloudSync {
         updated_by: this.getAdminCredentials()?.email || '',
       };
     }
-    await this.upsertAdminPayload(table, payload);
+    if (
+      existing?.updated_at &&
+      payload.updated_at &&
+      timestampIsNewer(existing.updated_at, payload.updated_at)
+    ) {
+      return;
+    }
+
+    if (resource === 'accounts') {
+      const { error } = await this.supabase.rpc('save_shared_account', {
+        p_payload: payload,
+        p_expected_updated_at: existing?.updated_at || null,
+      });
+      if (error) throw error;
+      return;
+    }
+
+    if (resource === 'cpv' || resource === 'crv') {
+      if (payload.deleted) {
+        if (!existing) return;
+        const { error } = await this.supabase.rpc('delete_shared_voucher', {
+          p_voucher_type: resource.toUpperCase(),
+          p_id: recordId,
+          p_expected_updated_at: existing.updated_at || null,
+        });
+        if (error) throw error;
+      } else {
+        const { error } = await this.supabase.rpc('save_shared_voucher', {
+          p_voucher_type: resource.toUpperCase(),
+          p_payload: payload,
+          p_expected_updated_at: existing?.updated_at || null,
+        });
+        if (error) throw error;
+      }
+      return;
+    }
+
+    throw new Error(`Unsupported admin sync resource: ${resource}`);
   }
 
-  async upsertAdminPayload(table, payload) {
-    const { data: current, error: selectError } = await this.supabase
-      .from(table)
-      .select('updated_at')
-      .eq('id', payload.id)
-      .maybeSingle();
-    if (selectError) throw selectError;
-    if (
-      current?.updated_at &&
-      timestampIsNewer(current.updated_at, payload.updated_at)
-    ) {
-      return false;
+  getLocalTransaction(recordId) {
+    const db = this.getDbInstance();
+    for (const transaction of [
+      { kind: 'sale', table: 'sales', itemsTable: 'sale_items', foreignKey: 'saleId' },
+      { kind: 'purchase', table: 'purchases', itemsTable: 'purchase_items', foreignKey: 'purchaseId' },
+      { kind: 'return', table: 'sales_returns', itemsTable: 'sale_return_items', foreignKey: 'returnId' },
+    ]) {
+      const row = db.prepare(
+        `SELECT * FROM ${quoteIdentifier(transaction.table)} WHERE id = ?`,
+      ).get(recordId);
+      if (row) return { ...transaction, row };
     }
-    if (current) {
+    return null;
+  }
+
+  async syncSharedTransaction(item, recordId) {
+    const local = this.getLocalTransaction(recordId);
+    let table = local?.table;
+    let existing = null;
+    if (table) {
       const { data, error } = await this.supabase
         .from(table)
-        .update(payload)
-        .eq('id', payload.id)
-        .eq('updated_at', current.updated_at)
-        .select('id')
+        .select('*')
+        .eq('id', recordId)
         .maybeSingle();
       if (error) throw error;
-      if (!data) throw new Error(`Concurrent ${table} update; retrying with latest version.`);
+      existing = data;
     } else {
-      const { error } = await this.supabase.from(table).insert(payload);
-      if (error) throw error;
+      for (const candidate of ['sales', 'purchases', 'sales_returns']) {
+        const { data, error } = await this.supabase
+          .from(candidate)
+          .select('*')
+          .eq('id', recordId)
+          .maybeSingle();
+        if (error) throw error;
+        if (data) {
+          table = candidate;
+          existing = data;
+          break;
+        }
+      }
     }
+    if (!table || (!local && !existing)) return false;
+
+    const localUpdatedAt = local?.row.updatedAt || item.updated_at || '';
+    if (existing?.updated_at && localUpdatedAt &&
+        timestampIsNewer(existing.updated_at, localUpdatedAt)) {
+      return true;
+    }
+
+    const payload = {
+      ...(local ? local.row : existing),
+      id: recordId,
+      updated_at: localUpdatedAt || existing?.updated_at || new Date().toISOString(),
+      deleted: local
+        ? Boolean(local.row.deleted) || item.op === 'delete'
+        : true,
+    };
+    let items = null;
+    if (local && !payload.deleted) {
+      items = this.getDbInstance().prepare(
+        `SELECT * FROM ${quoteIdentifier(local.itemsTable)} WHERE ${quoteIdentifier(local.foreignKey)} = ?`,
+      ).all(recordId);
+    }
+
+    const { error } = await this.supabase.rpc('save_shared_transaction', {
+      p_kind: local?.kind || this.kindForTransactionTable(table),
+      p_payload: payload,
+      p_items: items,
+      p_expected_updated_at: existing?.updated_at || null,
+      p_deleted: payload.deleted,
+      p_sync_stock: false,
+    });
+    if (error) throw error;
     return true;
+  }
+
+  kindForTransactionTable(table) {
+    if (table === 'sales') return 'sale';
+    if (table === 'purchases') return 'purchase';
+    return 'return';
   }
 
   getPullCursor(table) {
@@ -611,6 +840,9 @@ class CloudSync {
   async applyRemoteAdminRow(table, row) {
     const db = this.getDbInstance();
     const updatedAt = row.updated_at || row.created_at || new Date().toISOString();
+    if (table !== 'accounts') {
+      return this.applyRemoteVoucherOrLedgerRow(table, row);
+    }
     db.prepare(`
       INSERT INTO sync_state (table_name, last_pulled_at)
       VALUES ('__applying_remote', '1')
@@ -648,7 +880,179 @@ class CloudSync {
         this.clearAdminQueueEntry('accounts', row.id);
         return;
       }
+    } finally {
+      db.prepare("DELETE FROM sync_state WHERE table_name = '__applying_remote'").run();
+    }
+  }
 
+  async applyRemoteTransactionRow(table, row) {
+        const config = {
+          sales: { itemsTable: 'sale_items', foreignKey: 'saleId' },
+          purchases: { itemsTable: 'purchase_items', foreignKey: 'purchaseId' },
+          sales_returns: { itemsTable: 'sale_return_items', foreignKey: 'returnId' },
+        }[table];
+        if (!config || !row?.id) return;
+
+        const db = this.getDbInstance();
+        const existing = db.prepare(
+          `SELECT updatedAt FROM ${quoteIdentifier(table)} WHERE id = ?`,
+        ).get(row.id);
+        const updatedAt = row.updated_at || row.updatedAt || row.created_at || row.createdAt || '';
+        if (existing?.updatedAt && timestampIsNewer(existing.updatedAt, updatedAt)) return;
+        const queued = db.prepare(
+          'SELECT updated_at FROM sync_queue WHERE product_id = ?',
+        ).get(`@ledger:${row.id}`);
+        if (queued?.updated_at && timestampIsNewer(queued.updated_at, updatedAt)) return;
+
+        const { data: itemRows, error: itemError } = await this.supabase
+          .from(config.itemsTable)
+          .select('*')
+          .eq(config.foreignKey, row.id);
+        if (itemError) throw itemError;
+
+        db.prepare(`
+          INSERT INTO sync_state (table_name, last_pulled_at)
+          VALUES ('__applying_remote', '1')
+          ON CONFLICT(table_name) DO UPDATE SET last_pulled_at = '1'
+        `).run();
+        try {
+          db.exec('BEGIN TRANSACTION;');
+          try {
+            const localHeader = this.mapRemoteRow(table, row);
+            if (updatedAt) localHeader.updatedAt = updatedAt;
+            if (!localHeader.createdAt) {
+              localHeader.createdAt = updatedAt || new Date().toISOString();
+            }
+            localHeader.deleted = row.deleted ? 1 : 0;
+            localHeader.itemsJson = JSON.stringify(itemRows || []);
+            this.upsertLocalRow(table, localHeader);
+
+            const localItemRows = (itemRows || []).map((item) => this.mapRemoteRow(
+              config.itemsTable,
+              item,
+            ));
+            this.replaceLocalItems(
+              config.itemsTable,
+              config.foreignKey,
+              row.id,
+              localItemRows,
+            );
+            this.clearAdminQueueEntry('ledger', row.id);
+            db.exec('COMMIT;');
+          } catch (error) {
+            db.exec('ROLLBACK;');
+            throw error;
+          }
+        } finally {
+          db.prepare("DELETE FROM sync_state WHERE table_name = '__applying_remote'").run();
+        }
+      }
+
+      mapRemoteRow(table, row) {
+        const db = this.getDbInstance();
+        const columns = db.prepare(
+          `PRAGMA table_info(${quoteIdentifier(table)})`,
+        ).all().map((column) => column.name);
+        const mapped = {};
+        for (const [key, value] of Object.entries(row)) {
+          const camelKey = camelizeColumn(key);
+          const localKey = columns.includes(key)
+            ? key
+            : columns.includes(camelKey)
+              ? camelKey
+              : null;
+          if (localKey) mapped[localKey] = value;
+          if (key === 'deleted' && columns.includes('deleted')) {
+            mapped.deleted = value ? 1 : 0;
+          }
+        }
+        return mapped;
+      }
+
+      upsertLocalRow(table, row) {
+        const db = this.getDbInstance();
+        const columns = db.prepare(
+          `PRAGMA table_info(${quoteIdentifier(table)})`,
+        ).all().map((column) => column.name);
+        const usable = Object.keys(row).filter((key) => columns.includes(key));
+        if (!usable.includes('id')) throw new Error(`Remote ${table} row has no local id column.`);
+        const names = usable.map(quoteIdentifier).join(', ');
+        const placeholders = usable.map(() => '?').join(', ');
+        const updates = usable.filter((column) => column !== 'id');
+        const conflict = updates.length
+          ? `DO UPDATE SET ${updates.map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')}`
+          : 'DO NOTHING';
+        db.prepare(`
+          INSERT INTO ${quoteIdentifier(table)} (${names})
+          VALUES (${placeholders})
+          ON CONFLICT(id) ${conflict}
+        `).run(...usable.map((column) => row[column]));
+      }
+
+      replaceLocalItems(table, foreignKey, transactionId, rows) {
+        const db = this.getDbInstance();
+        const localColumns = db.prepare(
+          `PRAGMA table_info(${quoteIdentifier(table)})`,
+        ).all().map((column) => column.name);
+        db.prepare(`DELETE FROM ${quoteIdentifier(table)} WHERE ${quoteIdentifier(foreignKey)} = ?`)
+          .run(transactionId);
+        for (const row of rows) {
+          const values = { ...row, [foreignKey]: transactionId };
+          const usable = Object.keys(values).filter((key) => localColumns.includes(key));
+          if (!usable.includes('id')) continue;
+          const names = usable.map(quoteIdentifier).join(', ');
+          const placeholders = usable.map(() => '?').join(', ');
+          const updates = usable.filter((column) => column !== 'id');
+          const conflict = updates.length
+            ? `DO UPDATE SET ${updates.map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')}`
+            : 'DO NOTHING';
+          db.prepare(`
+            INSERT INTO ${quoteIdentifier(table)} (${names})
+            VALUES (${placeholders})
+            ON CONFLICT(id) ${conflict}
+          `).run(...usable.map((column) => values[column]));
+        }
+      }
+
+      async pullTransactionTable(table) {
+        if (!this.supabase || this.isJsonFallback()) return 0;
+        const cursor = this.getPullCursor(table);
+        let offset = 0;
+        let latest = cursor;
+        let applied = 0;
+        const pageSize = 250;
+        while (true) {
+          const { data: rows, error } = await this.supabase
+            .from(table)
+            .select('*')
+            .gt('updated_at', cursor)
+            .order('updated_at')
+            .order('id')
+            .range(offset, offset + pageSize - 1);
+          if (error) throw error;
+          for (const row of rows || []) {
+            await this.applyRemoteTransactionRow(table, row);
+            if (row.updated_at && timestampIsNewer(row.updated_at, latest)) {
+              latest = row.updated_at;
+            }
+            applied += 1;
+          }
+          if (!rows || rows.length < pageSize) break;
+          offset += rows.length;
+        }
+        if (latest !== cursor) this.setPullCursor(table, latest);
+        return applied;
+      }
+
+  async applyRemoteVoucherOrLedgerRow(table, row) {
+    const db = this.getDbInstance();
+    const updatedAt = row.updated_at || row.created_at || new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sync_state (table_name, last_pulled_at)
+      VALUES ('__applying_remote', '1')
+      ON CONFLICT(table_name) DO UPDATE SET last_pulled_at = '1'
+    `).run();
+    try {
       if (table === 'cpv' || table === 'crv') {
         const current = db.prepare(
           'SELECT updatedAt FROM accounts_vouchers WHERE id = ?',
@@ -849,6 +1253,18 @@ class CloudSync {
     for (const table of ['accounts', 'cpv', 'crv', 'ledger_entries']) {
       await this.pullAdminTable(table);
     }
+    for (const table of ['sales', 'purchases', 'sales_returns']) {
+      await this.pullTransactionTable(table);
+    }
+    this.notifyRemoteChange([
+      'accounts',
+      'ledger_entries',
+      'cpv',
+      'crv',
+      'sales',
+      'purchases',
+      'sales_returns',
+    ]);
   }
 
   async syncNow() {
@@ -1285,6 +1701,7 @@ class CloudSync {
     this.connectivityInterval = null;
     this.initialSyncTimer = null;
     this.changeSyncTimer = null;
+    this.stopRealtimeSubscriptions();
   }
 
   destroy() {

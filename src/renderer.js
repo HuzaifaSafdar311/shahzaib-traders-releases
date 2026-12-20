@@ -408,6 +408,12 @@ async function init() {
 }
 
 function initSyncStatusUI() {
+  window.syncAPI?.onRemoteChange?.((details) => {
+    window.dispatchEvent(new CustomEvent('cloud-sync-remote-change', {
+      detail: details,
+    }));
+  });
+
   const indicator = document.getElementById('syncStatusIndicator');
   const label = document.getElementById('syncStatusLabel');
   const container = document.getElementById('syncStatus');

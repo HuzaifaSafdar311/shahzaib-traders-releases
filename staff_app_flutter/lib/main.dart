@@ -28,9 +28,9 @@ Future<void> main() async {
         url: url.trim(),
         publishableKey: anonKey.trim(),
         authOptions: const FlutterAuthClientOptions(
-          autoRefreshToken: false,
+          autoRefreshToken: true,
           detectSessionInUri: false,
-          persistSession: false,
+          persistSession: true,
         ),
       );
     }

@@ -1923,6 +1923,41 @@
     await switchAccountsTab('crv');
   }
 
+  window.addEventListener('cloud-sync-remote-change', async (event) => {
+    const changedTables = event.detail?.tables || [];
+    if (!changedTables.some((table) => [
+      'accounts',
+      'ledger_entries',
+      'cpv',
+      'crv',
+      'sales',
+      'purchases',
+      'sales_returns',
+    ].includes(table))) {
+      return;
+    }
+
+    try {
+      state.partiesList = await api.getParties();
+      if (state.selectedParty) {
+        const updatedParty = state.partiesList.find(
+          (party) => party.id === state.selectedParty.id,
+        );
+        if (updatedParty) {
+          state.selectedParty = updatedParty;
+          updatePartyBanner(updatedParty);
+        }
+      }
+      if (state.activeTab === 'ledger' && state.selectedParty) {
+        await loadPartyLedger(state.selectedParty.id);
+      } else if (state.activeTab === 'history') {
+        await loadVouchersHistory();
+      }
+    } catch (error) {
+      console.error('[Accounts] Failed to refresh after cloud change:', error);
+    }
+  });
+
   // Initialize once DOM is loaded or immediately if already loaded
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

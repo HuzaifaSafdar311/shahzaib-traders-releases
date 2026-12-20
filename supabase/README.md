@@ -1,57 +1,55 @@
 # Supabase Setup
 
-## 1. Create the catalog and policies
+## 1. Create the schema and policies
 
-Run the existing catalog schema in the Supabase SQL editor without changing
-its product policies. Then run `admin.sql` to add the authenticated-only
-accounts, ledger entries, CPV, and CRV tables. The admin tables do not grant
-access to `anon`.
+Run the existing catalog schema, then run `admin.sql` and
+`accounts-ledger-realtime.sql` in the Supabase SQL editor, in that order. The
+last migration requires the existing `sales`, `purchases`, `sales_returns`,
+and transaction-item tables. It adds transaction concurrency metadata, role-
+restricted reads, converts legacy numeric `deleted` flags to booleans, adds
+atomic account/voucher/transaction RPCs, and configures Realtime publication.
+
+Create Supabase Auth users for the authorized staff. Set each user's trusted
+`app_metadata.role` to `admin` or `staff`; the mobile and desktop clients do
+not grant themselves roles. Do not put a service-role or `sb_secret_` key in
+either client.
 
 ## 2. Configure the desktop app
 
-Set these values in the desktop `.env`:
+Set these values in the desktop `.env` or configure them in desktop Settings:
 
 ```env
-SUPABASE_URL=
-SUPABASE_ANON_KEY=
+SUPABASE_URL=https://paewqurpcmumnbvcalwa.supabase.co
+SUPABASE_ANON_KEY=<project publishable key>
 ```
 
-The desktop uploads the initial local product catalog on its first successful
-connection, then synchronizes product changes through its durable retry queue.
-Release packaging creates an empty database seed and copies only Supabase
-configuration (plus the optional local app PIN) into its bundled `.env`.
+In desktop Settings, enter the Auth user's email and password. The password is
+stored in the desktop user's `settings.json`; it is not bundled with the app.
+The desktop signs in with that user and uses the atomic RPCs for accounts,
+vouchers, and transaction changes. Realtime refreshes the local SQLite data and
+renderer views; the 60-second pull/retry queue remains as a fallback.
 
-The desktop app is the only place where product names, prices, and stock
-quantities are changed. Never use a service-role or secret key in the app.
+## 3. Configure and run the Flutter app
 
-Create a Supabase Auth user for the administrator. In desktop Settings, enter
-the user email and password once alongside the Supabase URL and publishable
-key. The password is stored only in the desktop user's `settings.json`; it is
-not part of the installer or bundled configuration. The desktop signs in with
-these credentials for sync.
-
-## 3. Run the staff app
-
-Pass the administrator email at compile/run time. The PIN is the password for
-that Auth user and is entered only on the Admin screen:
+The app reads the project URL, publishable key, and administrator email from
+build-time defines. Use the same project and an Auth user's email:
 
 ```powershell
 cd staff_app_flutter
 flutter pub get
-flutter run --dart-define=SUPABASE_URL=https://cobcmuqaqicveletalxq.supabase.co --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY --dart-define=ADMIN_EMAIL=admin@example.com
+flutter run --dart-define=SUPABASE_URL=https://paewqurpcmumnbvcalwa.supabase.co --dart-define=SUPABASE_ANON_KEY=<project-publishable-key> --dart-define=ADMIN_EMAIL=<admin-email>
 ```
 
-Never pass a `sb_secret_` or `service_role` key. The public products catalog
-remains read-only in the staff app.
+The six-digit PIN is that Auth user's password. Flutter caches account,
+ledger, voucher, and transaction reads locally, queues offline writes, and
+replays them after connectivity returns. Account, voucher, and transaction
+changes use the shared atomic RPCs and the app subscribes to Realtime.
 
 ## 4. Initial upload and verification
 
-In desktop Settings > Supabase Sync, choose **Sync all data now** once to
-upload the current local accounts, ledger entries, vouchers, and products.
-The desktop then pushes local changes through its retry queue and pulls admin
-table changes on startup, every 60 seconds, and with **Sync now**.
-
-Test a mobile CRV and verify it appears in the desktop party ledger; edit a
-desktop voucher and verify the mobile voucher/ledger updates; repeat while
-offline and verify queued changes sync after reconnecting; enter a wrong PIN
-five times and verify the 30-second lockout.
+In desktop Settings > Supabase Sync, choose **Sync all data now** to upload
+the current local catalog and accounts. Verify a CRV/CPV, account, and
+transaction change in both clients; test voucher creation from both clients at
+the same time; then disconnect the mobile client, queue a change, and reconnect
+to verify it is reconciled. The SQL migration must be applied to the configured
+project before either client can use the shared accounts screens.

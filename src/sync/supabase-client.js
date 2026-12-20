@@ -253,7 +253,7 @@ function createSupabaseClient(options = {}, envPath, settingsPath, defaultConfig
     ...options,
     auth: {
       persistSession: false,
-      autoRefreshToken: false,
+      autoRefreshToken: true,
       ...options.auth,
     },
   });

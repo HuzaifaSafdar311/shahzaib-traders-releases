@@ -7866,6 +7866,23 @@
     renderThermalReturnBill
   };
 
+  window.addEventListener('cloud-sync-remote-change', (event) => {
+    const changedTables = event.detail?.tables || [];
+    if (!changedTables.some((table) => [
+      'accounts',
+      'sales',
+      'purchases',
+      'sales_returns',
+      'products',
+    ].includes(table))) {
+      return;
+    }
+
+    Promise.resolve(window.SalesModule.refresh()).catch((error) => {
+      console.error('[Sales] Failed to refresh after cloud change:', error);
+    });
+  });
+
   // Auto initialize on DOM ready
   document.addEventListener('DOMContentLoaded', () => {
     window.SalesModule.init();

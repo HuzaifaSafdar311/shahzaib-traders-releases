@@ -114,8 +114,11 @@ function initializeAdminSyncSchema(db) {
     ['accounts_vouchers', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
     ['accounts_vouchers', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
     ['accounts_vouchers', 'updated_by', "TEXT NOT NULL DEFAULT ''"],
+    ['sales', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
     ['sales', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['purchases', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
     ['purchases', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
+    ['sales_returns', 'updatedAt', "TEXT NOT NULL DEFAULT ''"],
     ['sales_returns', 'deleted', 'INTEGER NOT NULL DEFAULT 0'],
   ]) {
     if (!tableHasColumn(db, table, column)) {
@@ -138,6 +141,12 @@ function initializeAdminSyncSchema(db) {
     UPDATE parties SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
     WHERE updatedAt = '';
     UPDATE accounts_vouchers SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
+    WHERE updatedAt = '';
+    UPDATE sales SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
+    WHERE updatedAt = '';
+    UPDATE purchases SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
+    WHERE updatedAt = '';
+    UPDATE sales_returns SET updatedAt = COALESCE(NULLIF(updatedAt, ''), createdAt, ${timestamp})
     WHERE updatedAt = '';
 
     CREATE TABLE IF NOT EXISTS sync_state (
@@ -242,8 +251,69 @@ function initializeAdminSyncSchema(db) {
         attempts = 0, next_retry_at = NULL, last_error = NULL;
     END;
 
+    DROP TRIGGER IF EXISTS trg_admin_sales_insert;
+    DROP TRIGGER IF EXISTS trg_admin_sales_update;
+    DROP TRIGGER IF EXISTS trg_admin_sales_delete;
+    DROP TRIGGER IF EXISTS trg_admin_purchases_insert;
+    DROP TRIGGER IF EXISTS trg_admin_purchases_update;
+    DROP TRIGGER IF EXISTS trg_admin_purchases_delete;
+    DROP TRIGGER IF EXISTS trg_admin_returns_insert;
+    DROP TRIGGER IF EXISTS trg_admin_returns_update;
+    DROP TRIGGER IF EXISTS trg_admin_returns_delete;
+
+    DROP TRIGGER IF EXISTS trg_transaction_sales_timestamp_insert;
+    DROP TRIGGER IF EXISTS trg_transaction_sales_timestamp_update;
+    DROP TRIGGER IF EXISTS trg_transaction_purchases_timestamp_insert;
+    DROP TRIGGER IF EXISTS trg_transaction_purchases_timestamp_update;
+    DROP TRIGGER IF EXISTS trg_transaction_returns_timestamp_insert;
+    DROP TRIGGER IF EXISTS trg_transaction_returns_timestamp_update;
+
+    CREATE TRIGGER trg_transaction_sales_timestamp_insert
+    AFTER INSERT ON sales
+    WHEN COALESCE(NEW.updatedAt, '') = ''
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE sales SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER trg_transaction_sales_timestamp_update
+    AFTER UPDATE ON sales
+    WHEN NEW.updatedAt IS OLD.updatedAt
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE sales SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER trg_transaction_purchases_timestamp_insert
+    AFTER INSERT ON purchases
+    WHEN COALESCE(NEW.updatedAt, '') = ''
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE purchases SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER trg_transaction_purchases_timestamp_update
+    AFTER UPDATE ON purchases
+    WHEN NEW.updatedAt IS OLD.updatedAt
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE purchases SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER trg_transaction_returns_timestamp_insert
+    AFTER INSERT ON sales_returns
+    WHEN COALESCE(NEW.updatedAt, '') = ''
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE sales_returns SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER trg_transaction_returns_timestamp_update
+    AFTER UPDATE ON sales_returns
+    WHEN NEW.updatedAt IS OLD.updatedAt
+      AND COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
+    BEGIN
+      UPDATE sales_returns SET updatedAt = ${timestamp} WHERE id = NEW.id;
+    END;
+
     CREATE TRIGGER IF NOT EXISTS trg_admin_sales_insert
     AFTER INSERT ON sales
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -253,6 +323,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_sales_update
     AFTER UPDATE ON sales
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -262,6 +333,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_sales_delete
     AFTER DELETE ON sales
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -272,6 +344,7 @@ function initializeAdminSyncSchema(db) {
 
     CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_insert
     AFTER INSERT ON purchases
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -281,6 +354,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_update
     AFTER UPDATE ON purchases
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -290,6 +364,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_purchases_delete
     AFTER DELETE ON purchases
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -300,6 +375,7 @@ function initializeAdminSyncSchema(db) {
 
     CREATE TRIGGER IF NOT EXISTS trg_admin_returns_insert
     AFTER INSERT ON sales_returns
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -309,6 +385,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_returns_update
     AFTER UPDATE ON sales_returns
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || NEW.id, 'upsert', datetime('now'), ${timestamp}, 0, NULL, NULL)
@@ -318,6 +395,7 @@ function initializeAdminSyncSchema(db) {
     END;
     CREATE TRIGGER IF NOT EXISTS trg_admin_returns_delete
     AFTER DELETE ON sales_returns
+    WHEN COALESCE((SELECT last_pulled_at FROM sync_state WHERE table_name = '__applying_remote'), '0') <> '1'
     BEGIN
       INSERT INTO sync_queue (product_id, op, created_at, updated_at, attempts, next_retry_at, last_error)
       VALUES ('@ledger:' || OLD.id, 'delete', datetime('now'), ${timestamp}, 0, NULL, NULL)
